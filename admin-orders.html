@@ -2888,18 +2888,28 @@ async function permanentDeleteOrder(orderId) {
 // ===== МОДАЛЬНОЕ ОКНО ТОВАРОВ ЗАКАЗА =====
 
 function buildOrderItemsDetailTableHTML(orderId, items) {
-  // Панель массовых действий (выбрать все + удалить выбранные)
+  // Панель массовых действий.
+  // Красная кнопка удаляет и возвращает количество на склад.
+  // Тёмная удаляет строку и НЕ возвращает товар на склад.
   let html = `
-    <div id="bulkItemsToolbar_${orderId}" style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; margin-bottom:10px; background:#f8f9fa; border:1px solid #e0e0e0; border-radius:8px; position:sticky; top:0; z-index:5;">
+    <div id="bulkItemsToolbar_${orderId}" style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:10px 12px; margin-bottom:10px; background:#f8f9fa; border:1px solid #e0e0e0; border-radius:8px; position:sticky; top:0; z-index:5;">
       <label style="display:flex; align-items:center; gap:8px; cursor:pointer; user-select:none;">
         <input type="checkbox" id="selectAllOrderItems_${orderId}" onchange="toggleAllOrderItems('${orderId}', this.checked)" style="width:18px; height:18px; cursor:pointer;">
         <span style="font-size:14px; font-weight:600; color:#333;">Выбрать все</span>
         <span id="selectedItemsCount_${orderId}" style="font-size:12px; color:#888; margin-left:4px;">(0)</span>
       </label>
-      <button id="bulkDeleteBtn_${orderId}" onclick="deleteSelectedOrderItems('${orderId}')" disabled
-        style="padding:8px 14px; background:#dc3545; color:white; border:none; border-radius:6px; cursor:pointer; font-size:13px; font-weight:600; opacity:0.5;">
-        🗑️ Удалить выбранные
-      </button>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+        <button type="button" id="bulkDeleteBtn_${orderId}" onclick="deleteSelectedOrderItems('${orderId}', true)" disabled
+          title="Удалить из заказа и вернуть количество на склад"
+          style="padding:8px 12px; background:#dc3545; color:white; border:none; border-radius:6px; cursor:pointer; font-size:13px; font-weight:600; opacity:0.5;">
+          🗑️ Удалить выбранные
+        </button>
+        <button type="button" id="bulkDeleteNoReturnBtn_${orderId}" onclick="deleteSelectedOrderItems('${orderId}', false)" disabled
+          title="Удалить из заказа и не возвращать на склад"
+          style="padding:8px 12px; background:#212529; color:white; border:none; border-radius:6px; cursor:pointer; font-size:13px; font-weight:600; opacity:0.5;">
+          🚫 Без возврата на склад
+        </button>
+      </div>
     </div>
     <div class="order-items-cards">`;
 
@@ -2913,10 +2923,15 @@ function buildOrderItemsDetailTableHTML(orderId, items) {
         ${itemPhoto ? `<img src="${itemPhoto}" style="width:50px; height:50px; object-fit:cover; border-radius:6px; flex-shrink:0;">` : '<div style="width:50px; height:50px; background:#f0f0f0; border-radius:6px; display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;">📦</div>'}
         <div style="flex:1; min-width:0;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px;">
-            <div style="font-weight:600; font-size:14px; color:#333; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${item.title || 'Товар'}</div>
-            <button onclick="deleteOrderItemFromModal('${orderId}', ${idx})" style="padding:4px 8px; background:#dc3545; color:white; border:none; border-radius:4px; cursor:pointer; font-size:11px; flex-shrink:0;">
-              🗑️
-            </button>
+            <div style="font-weight:600; font-size:14px; color:#333; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; min-width:0;">${item.title || 'Товар'}</div>
+            <div style="display:flex; gap:4px; flex-shrink:0; align-items:center;">
+              <button type="button" title="Удалить и вернуть на склад" onclick="deleteOrderItemFromModal('${orderId}', ${idx}, true)" style="padding:4px 8px; background:#dc3545; color:white; border:none; border-radius:4px; cursor:pointer; font-size:11px; flex-shrink:0;">
+                🗑️
+              </button>
+              <button type="button" title="Удалить без возврата на склад" onclick="deleteOrderItemFromModal('${orderId}', ${idx}, false)" style="padding:4px 7px; background:#212529; color:white; border:none; border-radius:4px; cursor:pointer; font-size:10px; font-weight:700; flex-shrink:0; white-space:nowrap;">
+                без возврата
+              </button>
+            </div>
           </div>
           ${item.variantName ? `<div style="font-size:11px; color:#7b1fa2; background:#f3e5f5; padding:2px 6px; border-radius:4px; margin-bottom:6px; display:inline-block;">🎨 ${item.variantName}</div>` : ''}
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -2961,13 +2976,16 @@ function updateSelectedItemsToolbar(orderId) {
   const countEl = document.getElementById('selectedItemsCount_' + orderId);
   if (countEl) countEl.textContent = `(${count})`;
 
-  const btn = document.getElementById('bulkDeleteBtn_' + orderId);
-  if (btn) {
-    btn.disabled = count === 0;
-    btn.style.opacity = count === 0 ? '0.5' : '1';
-    btn.style.cursor = count === 0 ? 'not-allowed' : 'pointer';
-    btn.textContent = count > 0 ? `🗑️ Удалить выбранные (${count})` : '🗑️ Удалить выбранные';
-  }
+  _syncBulkDeleteButton(
+    document.getElementById('bulkDeleteBtn_' + orderId),
+    count,
+    '🗑️ Удалить выбранные'
+  );
+  _syncBulkDeleteButton(
+    document.getElementById('bulkDeleteNoReturnBtn_' + orderId),
+    count,
+    '🚫 Без возврата на склад'
+  );
 
   // Состояние "Выбрать все" — частично выбрано
   const selectAllEl = document.getElementById('selectAllOrderItems_' + orderId);
@@ -2985,107 +3003,280 @@ function updateSelectedItemsToolbar(orderId) {
   }
 }
 
-// Массовое удаление выбранных товаров из заказа
-async function deleteSelectedOrderItems(orderId) {
+function _syncBulkDeleteButton(btn, count, label) {
+  if (!btn) return;
+  btn.disabled = count === 0;
+  btn.style.opacity = count === 0 ? '0.5' : '1';
+  btn.style.cursor = count === 0 ? 'not-allowed' : 'pointer';
+  btn.textContent = count > 0 ? `${label} (${count})` : label;
+}
+
+function _orderLooksCancelled(status) {
+  return status === 'cancelled' || status === 'Отменён' || status === 'Отменен';
+}
+
+// Удаление без возврата не должно оставлять запись о списании:
+// иначе отмена заказа вернёт этот товар через returnStockFromOrder.
+function _dropDeductionWithoutReturn(orderData, removedItems, remainingItems) {
+  const removedQty = {};
+  (removedItems || []).forEach(item => {
+    if (!item || !item.id) return;
+    const q = Math.max(0, Math.floor(Number(item.qty) || 0));
+    if (q <= 0) return;
+    removedQty[item.id] = (removedQty[item.id] || 0) + q;
+  });
+  const productIds = Object.keys(removedQty);
+  if (!productIds.length) return null;
+
+  const deductions = {};
+  const srcDed = (orderData && orderData.warehouseDeductions && typeof orderData.warehouseDeductions === 'object')
+    ? orderData.warehouseDeductions : null;
+  if (srcDed) {
+    Object.keys(srcDed).forEach(pid => {
+      const row = srcDed[pid];
+      deductions[pid] = (row && typeof row === 'object') ? Object.assign({}, row) : row;
+    });
+  }
+  const hadAlloc = !!(orderData && orderData.costAllocations && typeof orderData.costAllocations === 'object');
+  const alloc = hadAlloc ? Object.assign({}, orderData.costAllocations) : {};
+  let deductedIds = Array.isArray(orderData && orderData.stockDeductedProductIds)
+    ? orderData.stockDeductedProductIds.slice() : null;
+  let shortages = null;
+  let allocChanged = false;
+
+  const stillQtyOf = (pid) => (remainingItems || [])
+    .filter(i => i && i.id === pid)
+    .reduce((s, i) => s + Math.max(0, Math.floor(Number(i.qty) || 0)), 0);
+
+  const applyAlloc = (productId, discardAll, discardQty) => {
+    if (typeof CostLayers === 'undefined' || !alloc[productId]) return;
+    allocChanged = true;
+    if (discardAll) {
+      delete alloc[productId];
+      return;
+    }
+    const split = CostLayers.restorePartial(alloc[productId], discardQty);
+    if (split.remaining && split.remaining.length) {
+      alloc[productId] = split.remaining;
+      const unit = CostLayers.weighted(split.remaining);
+      (remainingItems || []).forEach(item => {
+        if (!item || item.id !== productId) return;
+        item.costBreakdown = split.remaining;
+        if (unit > 0) item.costPrice = unit;
+      });
+    } else {
+      delete alloc[productId];
+    }
+  };
+
+  productIds.forEach(productId => {
+    const removed = removedQty[productId];
+    const stillQty = stillQtyOf(productId);
+    const itemDed = deductions[productId];
+    const hadDeductions = !!(itemDed && typeof itemDed === 'object' && Object.keys(itemDed).length > 0);
+    let returnable = 0;
+
+    if (hadDeductions) {
+      const entries = Object.entries(itemDed)
+        .map(([k, v]) => [k, Math.max(0, Math.floor(Number(v) || 0))])
+        .filter(([, v]) => v > 0);
+      const deductedTotal = entries.reduce((s, [, v]) => s + v, 0);
+      returnable = Math.min(Math.max(0, stillQty), Math.max(0, deductedTotal - removed));
+      if (returnable <= 0) {
+        delete deductions[productId];
+        if (stillQty > 0) {
+          if (!shortages) {
+            shortages = Array.isArray(orderData.stockDeductionShortages)
+              ? orderData.stockDeductionShortages.map(s => Object.assign({}, s))
+              : [];
+          }
+          const found = shortages.find(s => s && s.productId === productId);
+          if (found) found.shortage = Math.max(Number(found.shortage) || 0, stillQty);
+          else shortages.push({ productId: productId, shortage: stillQty });
+        }
+      } else {
+        let keep = returnable;
+        const next = {};
+        entries.forEach(([whId, v]) => {
+          if (keep <= 0) return;
+          const take = Math.min(v, keep);
+          if (take > 0) next[whId] = take;
+          keep -= take;
+        });
+        deductions[productId] = next;
+      }
+    }
+
+    if (stillQty <= 0) {
+      applyAlloc(productId, true, 0);
+      if (deductedIds) deductedIds = deductedIds.filter(id => id !== productId);
+    } else if (hadDeductions) {
+      const layers = alloc[productId];
+      const allocQty = (Array.isArray(layers) ? layers : []).reduce((s, l) => s + (Number(l && l.qty) || 0), 0);
+      applyAlloc(productId, false, Math.max(0, allocQty - returnable));
+    } else {
+      applyAlloc(productId, false, removed);
+    }
+  });
+
+  const patch = {};
+  if (srcDed) patch.warehouseDeductions = Object.keys(deductions).length > 0 ? deductions : null;
+  if (hadAlloc || allocChanged) patch.costAllocations = alloc;
+  if (deductedIds) patch.stockDeductedProductIds = deductedIds;
+  if (shortages) patch.stockDeductionShortages = shortages;
+  return Object.keys(patch).length ? patch : null;
+}
+
+async function _confirmRemoveOrderItems(count, returnToStock, cancelled) {
+  let html;
+  if (cancelled) {
+    html = 'Заказ уже отменён, товар на складе. Строка просто исчезнет из заказа, остаток не изменится.';
+  } else if (returnToStock) {
+    html = 'Товар будет удалён из заказа, количество <b>вернётся на склад</b>.';
+  } else {
+    html = 'Товар будет удалён из заказа.<br><b style="color:#c62828;">На склад ничего не вернётся.</b> Остаток останется как сейчас.';
+  }
+  const result = await Swal.fire({
+    title: returnToStock
+      ? (count > 1 ? `Удалить ${count} товар(ов)?` : 'Удалить товар?')
+      : (count > 1 ? `Удалить ${count} без возврата?` : 'Удалить без возврата?'),
+    html: html,
+    icon: 'warning',
+    showCancelButton: true,
+    confirmButtonColor: returnToStock ? '#dc3545' : '#212529',
+    cancelButtonColor: '#6c757d',
+    confirmButtonText: returnToStock
+      ? (count > 1 ? `Да, вернуть на склад (${count})` : 'Да, вернуть на склад')
+      : (count > 1 ? `Да, без возврата (${count})` : 'Да, без возврата'),
+    cancelButtonText: 'Отмена'
+  });
+  return !!result.isConfirmed;
+}
+
+async function _refreshOrderItemsModal(orderId) {
+  const infoEl = document.getElementById('orderItemsDetailInfo');
+  let clientName = '';
+  let dateStr = '';
+  if (infoEl) {
+    const txt = infoEl.textContent || '';
+    try { clientName = txt.split('👤')[1].split('•')[0].trim(); } catch (e) {}
+    try { dateStr = txt.split('📅')[1].trim(); } catch (e) {}
+  }
+  await openOrderItemsDetailModal(orderId, clientName, '', dateStr);
+  renderOrdersManagementFromCache();
+}
+
+// returnToStock = false: строка исчезает, остаток на складе не растёт.
+async function _applyOrderItemRemoval(orderId, indices, returnToStock) {
+  try { await flushPendingOrderItemEdits(); } catch (e) {}
+
+  const orderRef = db.collection('orders').doc(orderId);
+  const orderDoc = await orderRef.get();
+  if (!orderDoc.exists) throw new Error('Заказ не найден');
+
+  const orderData = orderDoc.data() || {};
+  const items = (orderData.items || []).slice();
+  const unique = [...new Set(indices.filter(i => i >= 0 && i < items.length))].sort((a, b) => b - a);
+  const removedItems = unique.map(i => items[i]).filter(Boolean);
+  unique.forEach(i => items.splice(i, 1));
+
+  const cancelled = _orderLooksCancelled(orderData.status);
+  const returnErrors = [];
+
+  if (returnToStock && !cancelled) {
+    for (const removed of removedItems) {
+      if (!removed || !removed.id || !(removed.qty > 0)) continue;
+      try {
+        await returnStockForItem(orderId, removed.id, removed.qty, {
+          oldQty: removed.qty,
+          newQty: 0,
+          reason: `Товар удалён из заказа (возврат ${removed.qty} шт)`
+        });
+      } catch (e) {
+        returnErrors.push((removed.title || removed.id) + ': ' + ((e && e.message) || 'ошибка'));
+        console.warn('Не удалось вернуть на склад:', removed.title, e);
+      }
+    }
+  }
+
+  if (items.length === 0) {
+    await Swal.fire({
+      title: 'Заказ пуст',
+      text: returnErrors.length
+        ? 'В заказе не осталось товаров. Заказ будет удалён. Часть товара не удалось вернуть на склад — проверьте остатки.'
+        : 'В заказе не осталось товаров. Заказ будет удалён.',
+      icon: 'warning',
+      confirmButtonText: 'Понятно'
+    });
+    await orderRef.delete();
+    invalidateProfitCaches();
+    if (Array.isArray(ordersManagementAllOrders)) {
+      const idx = ordersManagementAllOrders.findIndex(o => o.id === orderId);
+      if (idx !== -1) ordersManagementAllOrders.splice(idx, 1);
+    }
+    return { emptied: true, removedCount: removedItems.length, returnErrors };
+  }
+
+  const total = items.reduce((sum, item) => sum + ((item.price || 0) * (item.qty || 0)), 0);
+  const patch = { items: items, total: total };
+  if (!returnToStock && !cancelled) {
+    const extra = _dropDeductionWithoutReturn(orderData, removedItems, items);
+    if (extra) Object.assign(patch, extra);
+  }
+  await orderRef.update(patch);
+  invalidateProfitCaches();
+
+  if (Array.isArray(ordersManagementAllOrders)) {
+    const order = ordersManagementAllOrders.find(o => o.id === orderId);
+    if (order) {
+      order.items = items;
+      order.total = total;
+      if (patch.warehouseDeductions !== undefined) order.warehouseDeductions = patch.warehouseDeductions;
+      if (patch.costAllocations !== undefined) order.costAllocations = patch.costAllocations;
+      if (patch.stockDeductedProductIds) order.stockDeductedProductIds = patch.stockDeductedProductIds;
+      if (patch.stockDeductionShortages) order.stockDeductionShortages = patch.stockDeductionShortages;
+    }
+  }
+
+  return { emptied: false, removedCount: removedItems.length, returnErrors: returnErrors };
+}
+
+// Массовое удаление выбранных товаров из заказа.
+// returnToStock = false — не возвращать количество на склад.
+async function deleteSelectedOrderItems(orderId, returnToStock) {
+  if (returnToStock !== false) returnToStock = true;
   const checkboxes = document.querySelectorAll('.orderItemSelect_' + orderId);
   const checked = Array.from(checkboxes).filter(cb => cb.checked);
   if (checked.length === 0) return;
 
-  // Собираем индексы выбранных товаров
-  const indices = checked.map(cb => parseInt(cb.dataset.itemIndex)).filter(n => !isNaN(n));
+  const indices = checked.map(cb => parseInt(cb.dataset.itemIndex, 10)).filter(n => !isNaN(n));
   if (indices.length === 0) return;
 
-  const result = await Swal.fire({
-    title: `Удалить ${indices.length} товар(ов)?`,
-    text: 'Выбранные товары будут удалены из заказа, остатки вернутся на склад.',
-    icon: 'warning',
-    showCancelButton: true,
-    confirmButtonColor: '#dc3545',
-    cancelButtonColor: '#6c757d',
-    confirmButtonText: `Да, удалить (${indices.length})`,
-    cancelButtonText: 'Отмена'
-  });
-  if (!result.isConfirmed) return;
+  const cached = Array.isArray(ordersManagementAllOrders)
+    ? ordersManagementAllOrders.find(o => o.id === orderId) : null;
+  const ok = await _confirmRemoveOrderItems(indices.length, returnToStock, cached && _orderLooksCancelled(cached.status));
+  if (!ok) return;
 
   try {
-    const orderDoc = await db.collection('orders').doc(orderId).get();
-    if (!orderDoc.exists) throw new Error('Заказ не найден');
-
-    const orderData = orderDoc.data();
-    const items = orderData.items || [];
-
-    // Запоминаем удаляемые товары для возврата на склад
-    const removedItems = indices.map(i => items[i]).filter(Boolean);
-
-    // Удаляем по убыванию индексов, чтобы не сбить нумерацию
-    const sortedIndices = indices.slice().sort((a, b) => b - a);
-    sortedIndices.forEach(i => items.splice(i, 1));
-
-    // Возвращаем удалённые товары на склад (если заказ не отменён)
-    if (orderData.status !== 'cancelled') {
-      for (const removed of removedItems) {
-        if (removed && removed.id && removed.qty > 0) {
-          try {
-            await returnStockForItem(orderId, removed.id, removed.qty, {
-              oldQty: removed.qty, newQty: 0,
-              reason: `Товар удалён из заказа (возврат ${removed.qty} шт)`
-            });
-          } catch (e) {
-            console.warn('Не удалось вернуть на склад:', removed.title, e);
-          }
-        }
-      }
-    }
-
-    if (items.length === 0) {
-      await Swal.fire({
-        title: 'Заказ пуст',
-        text: 'В заказе не осталось товаров. Заказ будет удалён.',
-        icon: 'warning',
-        confirmButtonText: 'Понятно'
-      });
-      await db.collection('orders').doc(orderId).delete();
-      invalidateProfitCaches();
-
-      if (Array.isArray(ordersManagementAllOrders)) {
-        const idx = ordersManagementAllOrders.findIndex(o => o.id === orderId);
-        if (idx !== -1) ordersManagementAllOrders.splice(idx, 1);
-      }
-
+    const result = await _applyOrderItemRemoval(orderId, indices, returnToStock);
+    if (result.emptied) {
       closeOrderItemsDetailModal();
       renderOrdersManagementFromCache();
       return;
     }
-
-    const total = items.reduce((sum, item) => sum + ((item.price || 0) * (item.qty || 0)), 0);
-    await db.collection('orders').doc(orderId).update({ items, total });
-    invalidateProfitCaches();
-
-    if (Array.isArray(ordersManagementAllOrders)) {
-      const order = ordersManagementAllOrders.find(o => o.id === orderId);
-      if (order) {
-        order.items = items;
-        order.total = total;
-      }
+    if (result.returnErrors.length) {
+      Swal.fire('Склад обновлён не полностью', 'Товары убраны из заказа, но не все количества вернулись на склад.', 'warning');
+    } else {
+      Swal.fire({
+        icon: 'success',
+        title: returnToStock
+          ? `Удалено ${result.removedCount}. Возвращено на склад`
+          : `Удалено ${result.removedCount}. На склад не возвращено`,
+        timer: 1600,
+        showConfirmButton: false
+      });
     }
-
-    Swal.fire({
-      icon: 'success',
-      title: `Удалено ${removedItems.length} товар(ов)`,
-      timer: 1500,
-      showConfirmButton: false
-    });
-
-    // Перерисовываем модал товаров
-    const infoEl = document.getElementById('orderItemsDetailInfo');
-    let clientName = '', dateStr = '';
-    if (infoEl) {
-      const txt = infoEl.textContent;
-      try { clientName = txt.split('👤')[1].split('•')[0].trim(); } catch (e) {}
-      try { dateStr = txt.split('📅')[1].trim(); } catch (e) {}
-    }
-    await openOrderItemsDetailModal(orderId, clientName, '', dateStr);
-    renderOrdersManagementFromCache();
+    await _refreshOrderItemsModal(orderId);
   } catch (error) {
     console.error('Ошибка массового удаления:', error);
     Swal.fire('Ошибка', 'Не удалось удалить выбранные товары', 'error');
@@ -3442,84 +3633,33 @@ async function updateOrderItemQtyManagement(orderId, itemIndex, newQty) {
   updateQtyTimeouts.set(qtyTimeoutKey, { timeoutId, run: runSave });
 }
 
-// Удалить товар из заказа через модальное окно
-async function deleteOrderItemFromModal(orderId, itemIndex) {
-  const result = await Swal.fire({
-    title: 'Удалить товар?',
-    text: 'Удалить этот товар из заказа?',
-    icon: 'warning',
-    showCancelButton: true,
-    confirmButtonColor: '#dc3545',
-    cancelButtonColor: '#6c757d',
-    confirmButtonText: 'Да, удалить',
-    cancelButtonText: 'Отмена'
-  });
-  
-  if (!result.isConfirmed) return;
-  
-  try {
-    const orderDoc = await db.collection('orders').doc(orderId).get();
-    if (!orderDoc.exists) {
-      throw new Error('Заказ не найден');
-    }
-    
-    const orderData = orderDoc.data();
-    const items = orderData.items || [];
-    
-    // Запоминаем удаляемый товар для возврата на склад
-    const removedItem = items[itemIndex];
-    items.splice(itemIndex, 1);
+// Удалить товар из заказа через модальное окно.
+// returnToStock = false — не возвращать количество на склад.
+async function deleteOrderItemFromModal(orderId, itemIndex, returnToStock) {
+  if (returnToStock !== false) returnToStock = true;
+  const cached = Array.isArray(ordersManagementAllOrders)
+    ? ordersManagementAllOrders.find(o => o.id === orderId) : null;
+  const ok = await _confirmRemoveOrderItems(1, returnToStock, cached && _orderLooksCancelled(cached.status));
+  if (!ok) return;
 
-    // Возвращаем удалённый товар на склад
-    if (removedItem && removedItem.id && removedItem.qty > 0 && orderData.status !== 'cancelled') {
-      await returnStockForItem(orderId, removedItem.id, removedItem.qty, {
-        oldQty: removedItem.qty, newQty: 0,
-        reason: `Товар удалён из заказа (возврат ${removedItem.qty} шт)`
-      });
-    }
-    
-    if (items.length === 0) {
-      await Swal.fire({
-        title: 'Заказ пуст',
-        text: 'В заказе не осталось товаров. Заказ будет удален.',
-        icon: 'warning',
-        confirmButtonText: 'Понятно'
-      });
-      await db.collection('orders').doc(orderId).delete();
-      invalidateProfitCaches();
-      
-      if (Array.isArray(ordersManagementAllOrders)) {
-        const idx = ordersManagementAllOrders.findIndex(o => o.id === orderId);
-        if (idx !== -1) ordersManagementAllOrders.splice(idx, 1);
-      }
-      
+  try {
+    const result = await _applyOrderItemRemoval(orderId, [itemIndex], returnToStock);
+    if (result.emptied) {
       closeOrderItemsDetailModal();
       renderOrdersManagementFromCache();
+      return;
+    }
+    if (result.returnErrors.length) {
+      Swal.fire('Склад не обновлён', 'Товар убран из заказа, но вернуть его на склад не удалось. Проверьте остаток вручную.', 'warning');
     } else {
-      const total = items.reduce((sum, item) => sum + (item.price * item.qty), 0);
-      await db.collection('orders').doc(orderId).update({ items, total });
-      invalidateProfitCaches();
-      
-      if (Array.isArray(ordersManagementAllOrders)) {
-        const order = ordersManagementAllOrders.find(o => o.id === orderId);
-        if (order) {
-          order.items = items;
-          order.total = total;
-        }
-      }
-      
       Swal.fire({
         icon: 'success',
-        title: 'Товар удален',
-        timer: 1500,
+        title: returnToStock ? 'Товар удалён и возвращён на склад' : 'Товар удалён, на склад не возвращён',
+        timer: 1600,
         showConfirmButton: false
       });
-      
-      const clientName = document.getElementById('orderItemsDetailInfo').textContent.split('👤')[1].split('•')[0].trim();
-      const dateStr = document.getElementById('orderItemsDetailInfo').textContent.split('📅')[1].trim();
-      await openOrderItemsDetailModal(orderId, clientName, '', dateStr);
     }
-    
+    await _refreshOrderItemsModal(orderId);
   } catch (error) {
     console.error('Ошибка удаления товара:', error);
     Swal.fire('Ошибка', 'Не удалось удалить товар', 'error');
