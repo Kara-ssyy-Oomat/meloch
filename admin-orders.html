@@ -1187,6 +1187,7 @@ function createOrderCard(order, index) {
               : `<button onclick="toggleOrderExcludedFromAgent('${order.id}', true)" style="padding:4px 10px; background:#e53935; color:#fff; border:none; border-radius:4px; font-size:11px; cursor:pointer; font-weight:600;" title="Заказ не будет учитываться в прибыли и списке заказов агента">🚫 Не считать агенту</button>`}
           </div>` : ''}
         ${order.placedByAgentName || (order.placedByAgent && order.placedByAgent.name) ? `<div style="margin-top:6px;"><span style="font-size:11px; background:#fff3e0; color:#e65100; padding:3px 8px; border-radius:4px; border:1px solid #ffcc80;">👤 Оформил агент: ${order.placedByAgentName || order.placedByAgent.name}</span></div>` : ''}
+        ${order.placedByAdmin === true ? `<div style="margin-top:6px;"><span style="font-size:11px; background:#e3f2fd; color:#0d47a1; padding:3px 8px; border-radius:4px; border:1px solid #90caf9;">🛡️ Оформил админ · без комиссии агентам</span></div>` : ''}
       </div>
     </div>
   `;

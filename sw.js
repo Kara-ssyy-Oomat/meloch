@@ -86,7 +86,7 @@ self.addEventListener('notificationclick', (event) => {
 
 // ==================== КЭШИРОВАНИЕ ====================
 
-const CACHE_VERSION = 'kerben-v4.59.15-delete-no-return'; // Удаление товара из заказа без возврата на склад
+const CACHE_VERSION = 'kerben-v4.59.16-admin-order-wm-comment'; // Заказ от админа без комиссии, описание изменений склада
 const CACHE_NAME = `kerben-cache-${CACHE_VERSION}`;
 const FIREBASE_CACHE = 'firebase-sdk-cache';
 const IMAGE_CACHE = 'kerben-images-v1'; // Отдельный кэш для изображений

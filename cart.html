@@ -784,6 +784,25 @@
       return sameName ? agent : null;
     }
 
+    // Главный админ оформляет заказ за клиента: окно «Данные клиента»,
+    // но без агента и без комиссии.
+    function isAdminUser() {
+      try {
+        const u = (typeof firebase !== 'undefined' && firebase.auth) ? firebase.auth().currentUser : null;
+        const adminEmail = String(window.KERBEN_ADMIN_AUTH_EMAIL || 'admin@kerben.local').toLowerCase();
+        if (u && u.email && u.email.toLowerCase() === adminEmail) return true;
+      } catch (e) {}
+      try {
+        const cd = JSON.parse(localStorage.getItem('customerData') || 'null');
+        return !!(cd && cd.isAdmin === true);
+      } catch (e) { return false; }
+    }
+
+    // Агент и админ ведут разные списки клиентов для подсказок.
+    let _orderClientsMode = 'agent';
+    function _clientsKey() { return _orderClientsMode === 'admin' ? 'adminClients' : 'agentClients'; }
+    function _lastClientKey() { return _orderClientsMode === 'admin' ? 'adminLastClient' : 'agentLastClient'; }
+
     // ---- Список клиентов агента (для автозаполнения при след. заказах) ----
     // Хранится в localStorage.agentClients как массив { name, phone, address, updatedAt }.
     // Обновляется/добавляется КАЖДЫЙ раз, когда агент оформил заказ.
@@ -794,7 +813,7 @@
 
     function getAgentClients() {
       try {
-        const raw = localStorage.getItem('agentClients');
+        const raw = localStorage.getItem(_clientsKey());
         if (raw) {
           const arr = JSON.parse(raw);
           if (Array.isArray(arr)) return arr;
@@ -802,7 +821,7 @@
       } catch(e) {}
       // Миграция из старого ключа agentLastClient (одиночная запись)
       try {
-        const last = JSON.parse(localStorage.getItem('agentLastClient') || 'null');
+        const last = JSON.parse(localStorage.getItem(_lastClientKey()) || 'null');
         if (last && last.name && last.phone) {
           return [{ name: last.name, phone: last.phone, address: last.address || '', updatedAt: Date.now() }];
         }
@@ -830,10 +849,11 @@
         }
         // Недавние — вверху; ограничение 500 клиентов
         list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-        if (list.length > 500) list.length = 500;
-        localStorage.setItem('agentClients', JSON.stringify(list));
+        const cap = _orderClientsMode === 'admin' ? 3000 : 500;
+        if (list.length > cap) list.length = cap;
+        localStorage.setItem(_clientsKey(), JSON.stringify(list));
         // Для обратной совместимости — также обновляем «последний клиент»
-        localStorage.setItem('agentLastClient', JSON.stringify(record));
+        localStorage.setItem(_lastClientKey(), JSON.stringify(record));
       } catch(e) {}
     }
 
@@ -974,6 +994,58 @@
       return _agentRestorePromise;
     }
 
+    let _adminRestorePromise = null;
+    function restoreAdminClientsFromCloud() {
+      if (_adminRestorePromise) return _adminRestorePromise;
+      _adminRestorePromise = (async () => {
+        try {
+          const freshFor = 6 * 60 * 60 * 1000;
+          const at = parseInt(localStorage.getItem('adminClientsAt') || '0', 10) || 0;
+          if (Date.now() - at < freshFor && getAgentClients().length > 0) return getAgentClients().length;
+          if (typeof db === 'undefined' || !db) return getAgentClients().length;
+          if (typeof kerbenWaitForAuth === 'function') {
+            try { await kerbenWaitForAuth(8000); } catch(e) {}
+          }
+          const snap = await db.collection('customers').limit(3000).get();
+          const byPhone = new Map();
+          snap.forEach(doc => {
+            const d = doc.data() || {};
+            const phone = String(d.phone || doc.id || '').trim();
+            const key = _normalizePhoneKey(phone);
+            if (!key || !d.name || d.isAdmin === true) return;
+            const ts = d.registeredAt && typeof d.registeredAt.toMillis === 'function'
+              ? d.registeredAt.toMillis() : (Number(d.createdAt) || 0);
+            byPhone.set(key, {
+              name: String(d.name).trim(),
+              phone: phone,
+              address: String(d.address || '').trim(),
+              updatedAt: ts
+            });
+          });
+          // Клиенты из недавних заказов админа важнее старых записей из базы.
+          getAgentClients().forEach(c => {
+            const k = _normalizePhoneKey(c.phone);
+            if (!k) return;
+            const prev = byPhone.get(k);
+            if (!prev || (c.updatedAt || 0) > (prev.updatedAt || 0)) byPhone.set(k, c);
+          });
+          const list = Array.from(byPhone.values())
+            .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+            .slice(0, 3000);
+          try {
+            localStorage.setItem(_clientsKey(), JSON.stringify(list));
+            localStorage.setItem('adminClientsAt', String(Date.now()));
+          } catch(e) {}
+          return list.length;
+        } catch(e) {
+          console.warn('[Cart] клиенты для админа:', e && e.message);
+          _adminRestorePromise = null;
+          return getAgentClients().length;
+        }
+      })();
+      return _adminRestorePromise;
+    }
+
     // ---- Поиск клиентов агента (для автоподсказок) ----
     // Умеет:
     //   • точное совпадение подстроки (fast path)
@@ -1093,9 +1165,12 @@
       // Если локальный список пустой — фоново подтягиваем клиентов из Firestore.
       // Когда они появятся — обновляем баннер и рендерим подсказки для любого
       // заполненного поля.
+      const restoreClients = _orderClientsMode === 'admin'
+        ? restoreAdminClientsFromCloud
+        : restoreAgentClientsFromCloud;
       if (getAgentClients().length === 0) {
         restoring = true;
-        Promise.resolve(restoreAgentClientsFromCloud()).then(count => {
+        Promise.resolve(restoreClients()).then(count => {
           restoring = false;
           updateHint(count);
           if (count > 0) renderForAnyFilled();
@@ -1103,7 +1178,7 @@
       } else {
         // Уже есть клиенты — но всё равно тихо обновим из облака (в фоне,
         // без блокировки UI), чтобы список был свежим.
-        Promise.resolve(restoreAgentClientsFromCloud()).then(count => {
+        Promise.resolve(restoreClients()).then(count => {
           if (count > 0) {
             updateHint(count);
             renderForAnyFilled();
@@ -1350,13 +1425,26 @@
       // данные КЛИЕНТА (имя, телефон, адрес). Показываем баннер сверху
       // и (если есть) автоподсказки из ранее сохранённых клиентов.
       // Наценка это не отменяет: окно клиента открывается и у агента с процентом.
-      const agentInfo = agentPlacingThisOrder();
+      const adminPlacing = isAdminUser();
+      const agentInfo = adminPlacing ? null : agentPlacingThisOrder();
       const isAgent = !!agentInfo;
-      let customerInfo = isAgent ? null : getCustomerData();
+      const askClient = isAgent || adminPlacing;
+      _orderClientsMode = adminPlacing ? 'admin' : 'agent';
+      let customerInfo = askClient ? null : getCustomerData();
       const selfBuy = isAgent && isSelfPurchaseCart();
-      const agentClientsCount = isAgent ? getAgentClients().length : 0;
+      const agentClientsCount = askClient ? getAgentClients().length : 0;
+      const clientsHintHtml = agentClientsCount > 0
+        ? `💡 Сохранено клиентов: <b data-agent-count>${agentClientsCount}</b>. Начните вводить имя или телефон — появятся подсказки.`
+        : `⏳ Загружаем клиентов из облака... Как только загрузятся — появятся подсказки при вводе.`;
 
-      const agentBannerHtml = agentInfo ? `
+      const adminBannerHtml = adminPlacing ? `
+        <div style="background:linear-gradient(135deg,#e3f2fd,#bbdefb); border:2px solid #1976d2; padding:12px; border-radius:10px; margin-bottom:14px; text-align:left;">
+          <div style="font-size:14px; font-weight:700; color:#0d47a1; margin-bottom:4px;">🛡️ Заказ от администратора</div>
+          <div style="font-size:12px; color:#1565c0;">Введите данные <b>КЛИЕНТА</b>. Комиссия агентам за этот заказ <b>не начисляется</b>.</div>
+          <div id="swal-agent-clients-hint" style="margin-top:6px; font-size:11px; color:#455a64;">${clientsHintHtml}</div>
+        </div>` : '';
+
+      const agentBannerHtml = adminPlacing ? adminBannerHtml : agentInfo ? `
         <div style="background:linear-gradient(135deg,#fff3e0,#ffe0b2); border:2px solid #ff9800; padding:12px; border-radius:10px; margin-bottom:14px; text-align:left;">
           <div style="font-size:14px; font-weight:700; color:#e65100; margin-bottom:4px;">👤 Заказ от агента: ${_agentEscapeHtml(agentInfo.name)}</div>
           <div style="font-size:12px; color:#bf360c;">Введите данные <b>КЛИЕНТА</b>, для которого оформляете заказ.</div>
@@ -1367,13 +1455,13 @@
           </div>
         </div>` : '';
 
-      const customerFieldLabels = isAgent
+      const customerFieldLabels = askClient
         ? { name: 'Имя клиента', phone: 'Телефон клиента', address: 'Адрес клиента' }
         : { name: 'Ваше имя', phone: 'Телефон', address: 'Адрес доставки' };
 
-      // Блок автоподсказок — только для агентов (пустой div, наполняется JS-ом
+      // Блок автоподсказок — для агентов и админа (пустой div, наполняется JS-ом
       // в didOpen через setupAgentClientAutocomplete()).
-      const agentSuggestBoxHtml = isAgent ? `
+      const agentSuggestBoxHtml = askClient ? `
         <div id="swal-agent-suggest" style="position:absolute; top:100%; left:0; right:0; background:#fff; border:1px solid #ddd; border-radius:8px; max-height:240px; overflow-y:auto; z-index:9999; display:none; box-shadow:0 6px 20px rgba(0,0,0,0.15); margin-top:4px;"></div>
       ` : '';
 
@@ -1388,13 +1476,13 @@
         customerInfo = { name: own.name, phone: own.phone, address: own.address };
       } else if (!customerInfo || !customerInfo.name || !customerInfo.phone) {
         const result = await Swal.fire({
-          title: isAgent ? '📋 Данные клиента' : '📋 Данные для заказа',
+          title: askClient ? '📋 Данные клиента' : '📋 Данные для заказа',
           html: `
             <div style="text-align:left;">
               ${agentBannerHtml}
               <div style="margin-bottom:12px; position:relative;">
                 <label style="display:block; margin-bottom:4px; font-weight:600; font-size:13px;">${customerFieldLabels.name} *</label>
-                <input type="text" id="swal-name" autocomplete="off" value="${customerInfo?.name || ''}" placeholder="${isAgent ? 'Имя клиента' : 'Введите имя'}" style="width:100%; padding:12px; border:2px solid #4CAF50; border-radius:8px; font-size:16px; box-sizing:border-box;">
+                <input type="text" id="swal-name" autocomplete="off" value="${customerInfo?.name || ''}" placeholder="${askClient ? 'Имя клиента' : 'Введите имя'}" style="width:100%; padding:12px; border:2px solid #4CAF50; border-radius:8px; font-size:16px; box-sizing:border-box;">
               </div>
               <div style="margin-bottom:12px; position:relative;">
                 <label style="display:block; margin-bottom:4px; font-weight:600; font-size:13px;">${customerFieldLabels.phone} *</label>
@@ -1423,7 +1511,7 @@
           didOpen: () => {
             // Автоподсказки клиентов (только для агентов).
             // Сохраняем cleanup, чтобы снести обработчики при закрытии диалога.
-            if (isAgent) {
+            if (askClient) {
               const cleanup = setupAgentClientAutocomplete();
               const popup = Swal.getPopup();
               if (popup) popup.__agentAutocompleteCleanup = cleanup;
@@ -1461,7 +1549,7 @@
             <div style="text-align:left; font-size:14px;">
               ${agentBannerHtml}
               <div style="background:#f0f7f0; padding:14px; border-radius:10px; margin-bottom:12px;">
-                <div style="font-weight:700; margin-bottom:6px;">${isAgent ? '👤 Клиент: ' : '👤 '}${customerInfo.name}</div>
+                <div style="font-weight:700; margin-bottom:6px;">${askClient ? '👤 Клиент: ' : '👤 '}${customerInfo.name}</div>
                 <div style="color:#555;">📞 ${customerInfo.phone}</div>
                 <div style="color:#555;">📍 ${customerInfo.address || 'Не указан'}</div>
                 ${driverInfo.driverName ? '<div style="color:#17a2b8; margin-top:6px;">🚗 ' + driverInfo.driverName + (driverInfo.driverPhone ? ' • ' + driverInfo.driverPhone : '') + '</div>' : ''}
@@ -1485,7 +1573,7 @@
         if (result.dismiss === 'change') {
           // Открываем форму редактирования
           const editResult = await Swal.fire({
-            title: isAgent ? '✏️ Данные клиента' : '✏️ Изменить данные',
+            title: askClient ? '✏️ Данные клиента' : '✏️ Изменить данные',
             html: `
               <div style="text-align:left;">
                 ${agentBannerHtml}
@@ -1515,7 +1603,7 @@
             cancelButtonText: 'Отмена',
             confirmButtonColor: '#4CAF50',
             didOpen: () => {
-              if (isAgent) {
+              if (askClient) {
                 const cleanup = setupAgentClientAutocomplete();
                 const popup = Swal.getPopup();
                 if (popup) popup.__agentAutocompleteCleanup = cleanup;
@@ -1653,8 +1741,8 @@
         // Раньше было 3с — на медленных сетях это заметная задержка перед
         // самим .set(). Если не подхватилось за 1.2с — partner=null, не
         // критично (можно назначить админом позже).
-        let partner = getCurrentPartner();
-        if (!partner && referredBy) partner = referredBy;
+        let partner = adminPlacing ? null : getCurrentPartner();
+        if (!adminPlacing && !partner && referredBy) partner = referredBy;
         // Если заказ оформляет сам агент — партнёром автоматически становится он
         // (его комиссия/статистика привяжется к этому заказу).
         if (agentInfo && agentInfo.name && !selfBuy) {
@@ -1663,14 +1751,14 @@
         // Запускаем параллельно поиск партнёра и ожидание auth — оба
         // независимы, зачем ждать последовательно. Плюс параллельно ниже
         // будет freshDocsP (проверка остатков).
-        const partnerLookupP = (!partner && phone)
+        const partnerLookupP = (!adminPlacing && !partner && phone)
           ? Promise.race([
               db.collection('clientAgents').doc(phone).get().catch(() => null),
               new Promise(r => setTimeout(() => r(null), 1200))
             ]).then(cad => (cad && cad.exists) ? cad.data().agentName : null)
               .catch(() => null)
           : Promise.resolve(null);
-        if (referredBy) try { localStorage.setItem('savedReferredBy', referredBy); } catch(e) {}
+        if (referredBy && !adminPlacing) try { localStorage.setItem('savedReferredBy', referredBy); } catch(e) {}
 
         // ══════════════════════════════════════════════════════════════════
         // ФИНАЛЬНАЯ ПРОВЕРКА ОСТАТКОВ ПРОТИВ БД (защита от гонок)
@@ -1899,7 +1987,22 @@
             orderPayload.excludedFromAgent = true;
           }
         }
-        if (pageTradeMode() === 'sell' && cart.length && cart.every(function (item) { return item && item.agentSale; })) {
+        if (adminPlacing) {
+          // Заказ админа ни одному агенту не засчитывается: дата исключения
+          // убирает его из прибыли, доставки и статистики агентов.
+          orderPayload.partner = null;
+          orderPayload.referredBy = null;
+          orderPayload.placedByAgent = null;
+          orderPayload.placedByAgentId = null;
+          orderPayload.placedByAgentName = null;
+          orderPayload.agentId = null;
+          orderPayload.markupAgentId = null;
+          orderPayload.markupPercent = 0;
+          orderPayload.placedByAdmin = true;
+          orderPayload.excludedFromAgent = true;
+          orderPayload.excludedFromAgentAt = Date.now();
+        }
+        if (!adminPlacing && pageTradeMode() === 'sell' && cart.length && cart.every(function (item) { return item && item.agentSale; })) {
           var saleAgent = null;
           try { saleAgent = JSON.parse(localStorage.getItem('currentAgent') || 'null'); } catch (e) {}
           orderPayload.orderKind = 'agent_sale';
@@ -1975,7 +2078,7 @@
                   }
                   // Автозаполнение клиента для агента — тоже только
                   // после server-confirmed.
-                  if (agentInfo && !selfBuy && typeof saveAgentClient === 'function') {
+                  if (((agentInfo && !selfBuy) || adminPlacing) && typeof saveAgentClient === 'function') {
                     try { saveAgentClient({ name, phone, address }); } catch (e) {}
                   }
                 } else {
@@ -2164,7 +2267,7 @@
         // на данные последнего клиента. Вместо этого сохраняем клиента
         // в отдельный список `agentClients` — оттуда работают автоподсказки
         // при вводе имени/телефона в следующих заказах.
-        if (agentInfo) {
+        if (agentInfo || adminPlacing) {
           // ⚠️ saveAgentClient() ПЕРЕНЕСЁН вверх — вызывается только
           // после server-confirmed через orderNotify (см. orderNotifyPromise).
           // Раньше он вызывался здесь, но это давало ложное впечатление
@@ -2205,7 +2308,8 @@
         //   • passwordHash тоже не проставляем (это придумывается автоматом
         //     от номера — но для клиента, введённого агентом, пусть клиент
         //     сам зарегистрируется, если захочет).
-        const _isPlacedByAgent = !!agentInfo;
+        // Админ тоже оформляет за клиента: его профиль и UID к клиенту не привязываем.
+        const _isPlacedByAgent = !!agentInfo || adminPlacing;
 
         // ═══════════════════════════════════════════════════════════
         // ВАЖНО: сохраняем customerData в localStorage ПЕРВЫМ ДЕЛОМ,
@@ -2266,6 +2370,7 @@
                 newCustomer.registeredByAgentId = agentInfo.id;
                 newCustomer.registeredByAgentName = agentInfo.name;
               }
+              if (adminPlacing) newCustomer.registeredByAdmin = true;
               await db.collection('customers').doc(nPhone).set(newCustomer);
             } else {
               const existingData = customerDoc.data() || {};
