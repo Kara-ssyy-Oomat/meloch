@@ -15,131 +15,36 @@ function fixImageUrl(url) {
   return url;
 }
 
-// === Исправление ориентации изображения (EXIF) + СЖАТИЕ ===
+// === Сжатие фото перед загрузкой ===
+// Браузер сам разворачивает фото по EXIF при отрисовке, поэтому только
+// уменьшаем и пересохраняем в JPEG: так фото с телефона весит ~200–500 КБ.
 async function fixImageOrientation(file) {
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    
-    reader.onload = (e) => {
-      const img = new Image();
-      
-      img.onload = () => {
-        console.log('🖼️ Загружено изображение:', file.name, `${img.naturalWidth}x${img.naturalHeight}`);
-        
-        // Получаем EXIF ориентацию
-        EXIF.getData(img, function() {
-          const orientation = EXIF.getTag(this, "Orientation") || 1;
-          console.log('📐 EXIF Orientation:', orientation);
-          
-          const canvas = document.createElement('canvas');
-          const ctx = canvas.getContext('2d');
-          
-          let width = img.naturalWidth;
-          let height = img.naturalHeight;
-          
-          // ОПТИМИЗАЦИЯ: Ограничиваем максимальный размер для ускорения загрузки
-          const MAX_SIZE = 1200; // максимум 1200px по большей стороне
-          if (width > MAX_SIZE || height > MAX_SIZE) {
-            const ratio = Math.min(MAX_SIZE / width, MAX_SIZE / height);
-            width = Math.round(width * ratio);
-            height = Math.round(height * ratio);
-            console.log('📉 Изображение уменьшено до:', width, 'x', height);
-          }
-          
-          // Для ориентаций 5-8 меняем ширину и высоту местами
-          if (orientation > 4 && orientation < 9) {
-            canvas.width = height;
-            canvas.height = width;
-          } else {
-            canvas.width = width;
-            canvas.height = height;
-          }
-          
-          console.log('🎨 Canvas размер:', canvas.width, 'x', canvas.height);
-          
-          // Применяем трансформации в зависимости от ориентации
-          ctx.save();
-          
-          switch (orientation) {
-            case 2:
-              // horizontal flip
-              ctx.translate(width, 0);
-              ctx.scale(-1, 1);
-              break;
-            case 3:
-              // 180° rotate
-              ctx.translate(width, height);
-              ctx.rotate(Math.PI);
-              break;
-            case 4:
-              // vertical flip
-              ctx.translate(0, height);
-              ctx.scale(1, -1);
-              break;
-            case 5:
-              // vertical flip + 90° rotate
-              ctx.rotate(0.5 * Math.PI);
-              ctx.scale(1, -1);
-              break;
-            case 6:
-              // 90° rotate right
-              ctx.rotate(0.5 * Math.PI);
-              ctx.translate(0, -height);
-              break;
-            case 7:
-              // horizontal flip + 90° rotate
-              ctx.rotate(0.5 * Math.PI);
-              ctx.translate(width, -height);
-              ctx.scale(-1, 1);
-              break;
-            case 8:
-              // 90° rotate left
-              ctx.rotate(-0.5 * Math.PI);
-              ctx.translate(-width, 0);
-              break;
-            default:
-              // Ориентация 1 или не определена - ничего не делаем
-              break;
-          }
-          
-          // Рисуем изображение с примененной трансформацией
-          ctx.drawImage(img, 0, 0, width, height);
-          ctx.restore();
-          
-          console.log('✅ Изображение перерисовано с ориентацией:', orientation);
-          
-          // Конвертируем canvas обратно в blob
-          canvas.toBlob((blob) => {
-            if (blob) {
-              const fixedFile = new File([blob], file.name, {
-                type: file.type || 'image/jpeg',
-                lastModified: Date.now()
-              });
-              console.log('✅ Создан исправленный файл:', Math.round(fixedFile.size / 1024), 'KB');
-              resolve(fixedFile);
-            } else {
-              console.warn('⚠️ Не удалось создать blob, используем оригинал');
-              resolve(file);
-            }
-          }, file.type || 'image/jpeg', 0.92);
-        });
-      };
-      
-      img.onerror = (error) => {
-        console.error('❌ Ошибка загрузки изображения:', error);
-        resolve(file);
-      };
-      
-      img.src = e.target.result;
-    };
-    
-    reader.onerror = (error) => {
-      console.error('❌ Ошибка чтения файла:', error);
-      resolve(file);
-    };
-    
-    reader.readAsDataURL(file);
-  });
+  const MAX_SIDE = 1600;
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('image_decode_failed'));
+      el.src = objectUrl;
+    });
+    const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    if (!blob) return file;
+    return new File([blob], 'photo.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+  } catch (e) {
+    console.warn('Не удалось сжать фото, загружаем как есть:', e && e.message);
+    return file;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 
@@ -154,7 +59,8 @@ async function uploadToFirebaseStorage(file, folder = 'products') {
   // Генерируем уникальное имя файла
   const timestamp = Date.now();
   const randomId = Math.random().toString(36).substring(2, 8);
-  const extension = file.name.split('.').pop() || 'jpg';
+  const extension = fixedFile.type === 'image/jpeg' ? 'jpg'
+    : ((file.name || '').split('.').pop() || 'jpg').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'jpg';
   const fileName = `${folder}/${timestamp}_${randomId}.${extension}`;
   
   // Загружаем на Firebase Storage

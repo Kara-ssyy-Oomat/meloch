@@ -1120,6 +1120,13 @@ async function _loadProductsCore() {
 // "Invalid API v1 key" — сгенерируй новый на https://api.imgbb.com/
 // (Account → Settings → API → Generate key) и подставь сюда.
 async function uploadToImgBB(file) {
+  if (typeof uploadToFirebaseStorage === 'function' && typeof storage !== 'undefined' && storage) {
+    try {
+      return await uploadToFirebaseStorage(file, 'products');
+    } catch (e) {
+      console.warn('⚠️ Firebase Storage не принял фото, пробуем ImgBB:', e && (e.code || e.message));
+    }
+  }
   console.log('📤 Начинаем загрузку на ImgBB:', file.name);
   
   const apiKey = (typeof window !== 'undefined' && window.IMGBB_API_KEY)
@@ -1163,10 +1170,6 @@ async function uploadToImgBB(file) {
       throw new Error('Ошибка загрузки на ImgBB: ' + imgErrMsg);
     }
   } catch (err) {
-    if (typeof uploadToFirebaseStorage === 'function') {
-      console.warn('⚠️ ImgBB не принял фото, загружаем в Firebase Storage:', err && err.message);
-      return await uploadToFirebaseStorage(file, 'products');
-    }
     console.error('❌ Ошибка при загрузке:', err);
     throw err;
   }
