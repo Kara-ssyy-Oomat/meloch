@@ -169,7 +169,6 @@
      </div>
   </div>
 
-<script src="https://cdn.jsdelivr.net/npm/exif-js@2.3.0/exif.min.js"></script>
 <script>
 // ============ ИНИЦИАЛИЗАЦИЯ FIREBASE ============
 const firebaseConfig = {
@@ -464,91 +463,42 @@ function updateExtraPhotosPreview() {
 }
 
 // ============ ЗАГРУЗКА ИЗОБРАЖЕНИЙ ============
-async function fixImageOrientation(file) {
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    
-    reader.onload = (e) => {
-      const img = new Image();
-      
-      img.onload = () => {
-        console.log('🖼️ Загружено изображение:', file.name, `${img.naturalWidth}x${img.naturalHeight}`);
-        
-        if (typeof EXIF === 'undefined') {
-          console.warn('EXIF библиотека не загружена, пропускаем коррекцию ориентации');
-          resolve(file);
-          return;
-        }
-        
-        EXIF.getData(img, function() {
-          const orientation = EXIF.getTag(this, "Orientation") || 1;
-          console.log('📐 EXIF Orientation:', orientation);
-          
-          const canvas = document.createElement('canvas');
-          const ctx = canvas.getContext('2d');
-          
-          let width = img.naturalWidth;
-          let height = img.naturalHeight;
-          
-          const MAX_SIZE = 1200;
-          if (width > MAX_SIZE || height > MAX_SIZE) {
-            const ratio = Math.min(MAX_SIZE / width, MAX_SIZE / height);
-            width = Math.round(width * ratio);
-            height = Math.round(height * ratio);
-            console.log('📉 Изображение уменьшено до:', width, 'x', height);
-          }
-          
-          if (orientation > 4 && orientation < 9) {
-            canvas.width = height;
-            canvas.height = width;
-          } else {
-            canvas.width = width;
-            canvas.height = height;
-          }
-          
-          ctx.save();
-          
-          switch (orientation) {
-            case 2: ctx.translate(width, 0); ctx.scale(-1, 1); break;
-            case 3: ctx.translate(width, height); ctx.rotate(Math.PI); break;
-            case 4: ctx.translate(0, height); ctx.scale(1, -1); break;
-            case 5: ctx.rotate(0.5 * Math.PI); ctx.scale(1, -1); break;
-            case 6: ctx.rotate(0.5 * Math.PI); ctx.translate(0, -height); break;
-            case 7: ctx.rotate(0.5 * Math.PI); ctx.translate(width, -height); ctx.scale(-1, 1); break;
-            case 8: ctx.rotate(-0.5 * Math.PI); ctx.translate(-width, 0); break;
-          }
-          
-          ctx.drawImage(img, 0, 0, width, height);
-          ctx.restore();
-          
-          canvas.toBlob((blob) => {
-            if (blob) {
-              const fixedFile = new File([blob], file.name, {
-                type: file.type || 'image/jpeg',
-                lastModified: Date.now()
-              });
-              console.log('✅ Создан исправленный файл:', Math.round(fixedFile.size / 1024), 'KB');
-              resolve(fixedFile);
-            } else {
-              resolve(file);
-            }
-          }, file.type || 'image/jpeg', 0.92);
-        });
-      };
-      
-      img.onerror = () => resolve(file);
-      img.src = e.target.result;
-    };
-    
-    reader.onerror = () => resolve(file);
-    reader.readAsDataURL(file);
-  });
+// Браузер сам разворачивает фото по EXIF при отрисовке, поэтому только
+// уменьшаем и пересохраняем в JPEG: так фото с телефона весит ~200–500 КБ.
+async function prepareImageForUpload(file) {
+  const MAX_SIDE = 1600;
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('image_decode_failed'));
+      el.src = objectUrl;
+    });
+    const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    if (!blob) return file;
+    console.log('📉 Фото подготовлено:', canvas.width + 'x' + canvas.height, Math.round(blob.size / 1024) + ' КБ');
+    return new File([blob], 'photo.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+  } catch (e) {
+    console.warn('Не удалось сжать фото, загружаем как есть:', e && e.message);
+    return file;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 async function uploadToImgBB(file) {
   console.log('📤 Начинаем загрузку на ImgBB:', file.name);
   
-  const fixedFile = await fixImageOrientation(file);
+  const fixedFile = await prepareImageForUpload(file);
   console.log('📤 Загружаем исправленный файл на ImgBB');
   
   const apiKey = (typeof window !== 'undefined' && window.IMGBB_API_KEY)
@@ -569,10 +519,18 @@ async function uploadToImgBB(file) {
   formData.append('image', base64);
 
   try {
-    const res = await fetch(`https://api.imgbb.com/1/upload?key=${apiKey}`, {
-      method: 'POST',
-      body: formData
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    let res;
+    try {
+      res = await fetch(`https://api.imgbb.com/1/upload?key=${apiKey}`, {
+        method: 'POST',
+        body: formData,
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timer);
+    }
 
     const data = await res.json();
     console.log('📥 Ответ ImgBB:', data);
@@ -596,6 +554,10 @@ async function uploadToImgBB(file) {
 
 async function uploadToStorageFallback(file, folder) {
   if (!storage) throw new Error('Firebase Storage не инициализирован');
+  if (!firebase.auth().currentUser && typeof kerbenWaitForAuth === 'function') {
+    await kerbenWaitForAuth();
+  }
+  if (file.size >= 5 * 1024 * 1024) throw new Error('фото больше 5 МБ');
   const contentType = /^image\//.test(file.type || '') ? file.type : 'image/jpeg';
   const ext = (contentType.split('/')[1] || 'jpg').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '');
   const path = `${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
@@ -781,7 +743,7 @@ document.addEventListener('DOMContentLoaded', function() {
         Swal.fire({ icon: 'success', title: 'Фото загружено!', toast: true, position: 'bottom', timer: 2000, showConfirmButton: false });
       } catch (err) {
         console.error('Ошибка загрузки:', err);
-        Swal.fire('Ошибка', 'Не удалось загрузить изображение', 'error');
+        Swal.fire('Ошибка', 'Не удалось загрузить изображение: ' + ((err && (err.code || err.message)) || 'неизвестная ошибка'), 'error');
         addBtn.disabled = false;
         addBtn.textContent = '✅ Добавить товар';
       }
@@ -811,7 +773,7 @@ document.addEventListener('DOMContentLoaded', function() {
         addBtn.textContent = '✅ Добавить товар';
         Swal.fire({ icon: 'success', title: 'Фото загружено!', toast: true, position: 'bottom', timer: 2000, showConfirmButton: false });
       } catch (err) {
-        Swal.fire('Ошибка', 'Не удалось загрузить изображение', 'error');
+        Swal.fire('Ошибка', 'Не удалось загрузить изображение: ' + ((err && (err.code || err.message)) || 'неизвестная ошибка'), 'error');
         addBtn.disabled = false;
         addBtn.textContent = '✅ Добавить товар';
       }
