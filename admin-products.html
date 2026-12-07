@@ -28,6 +28,8 @@
       font-family: inherit;
       font-size: 16px;
     }
+    /* Форма лежит на z-index 9650 — диалоги SweetAlert должны быть над ней. */
+    .swal2-container { z-index: 10000 !important; }
     
 
   </style>
