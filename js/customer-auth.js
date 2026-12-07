@@ -386,6 +386,12 @@ function activateAdminMode() {
   
   // ОПТИМИЗАЦИЯ: Загружаем тяжёлые admin-библиотеки (jsPDF, XLSX, Chart.js, EXIF)
   if (typeof loadAdminLibraries === 'function') loadAdminLibraries();
+
+  // Профиль восстанавливается асинхронно, витрина могла уже нарисоваться
+  // в режиме гостя (с «избранным» вместо админских карточек).
+  if (typeof productsReady !== 'undefined' && productsReady && typeof renderProducts === 'function') {
+    renderProducts();
+  }
   
   console.log('🔐 Режим администратора активирован');
 }

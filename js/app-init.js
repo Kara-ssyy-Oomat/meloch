@@ -119,6 +119,31 @@ if (userData.address) document.getElementById('address').value = userData.addres
 if (userData.driverName) document.getElementById('driverName').value = userData.driverName;
 if (userData.driverPhone) document.getElementById('driverPhone').value = userData.driverPhone;
 
+// Товары запрашиваем сразу, а не на DOMContentLoaded: это событие ждёт все
+// defer-скрипты, и на медленном интернете витрина оставалась пустой, пока
+// они не скачаются. Всё нужное для отрисовки подключено выше синхронно.
+const _initialProductsLoad = (function () {
+  try {
+    return Promise.resolve(loadProducts());
+  } catch (e) {
+    return Promise.reject(e);
+  }
+})();
+_initialProductsLoad.catch(function () {});
+
+// Роль (админ, продавец, менеджер категории) восстанавливают defer-скрипты
+// на DOMContentLoaded. Если витрина успела нарисоваться раньше — с ролью
+// гостя, — перерисовываем её, когда все обработчики отработали.
+function _storefrontRoleState() {
+  return [isAdmin, userRole, isEditorMode, currentSeller ? currentSeller.id : ''].join('|');
+}
+const _roleStateAtStart = _storefrontRoleState();
+document.addEventListener('DOMContentLoaded', function () {
+  setTimeout(function () {
+    if (productsReady && _storefrontRoleState() !== _roleStateAtStart) renderProducts();
+  }, 0);
+});
+
 // Инициализация корзины и привязки при загрузке страницы
 document.addEventListener('DOMContentLoaded', function() {
   console.log('DOM loaded, initializing...');
@@ -243,7 +268,7 @@ document.addEventListener('DOMContentLoaded', function() {
     // Восстанавливаем продавца до загрузки товаров (показываем кнопку редактора)
     if (typeof checkSavedSeller === 'function') checkSavedSeller();
 
-    loadProducts().then(() => {
+    _initialProductsLoad.then(() => {
       // renderProducts() уже вызван внутри loadProducts() — не вызываем повторно!
       if (typeof loadSellerCategories === 'function') loadSellerCategories(); // Загружаем категории продавцов
       updateCart(); // Обновляем корзину ПОСЛЕ загрузки товаров

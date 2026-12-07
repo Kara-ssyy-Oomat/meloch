@@ -572,6 +572,7 @@ async function _sendDocToTelegram(chatId, fileBlob, fileName, caption, maxRetrie
 
 // Функция отправки заказа как PDF файл в Telegram
 async function sendOrderAsPDF(name, phone, address, driverName, driverPhone, cartItems, total, time) {
+  if (phone === '-') phone = 'Не указан';
   try {
     console.log('=== Начало создания PDF файла ===');
 

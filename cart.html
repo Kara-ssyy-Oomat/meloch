@@ -1458,6 +1458,14 @@
       const customerFieldLabels = askClient
         ? { name: 'Имя клиента', phone: 'Телефон клиента', address: 'Адрес клиента' }
         : { name: 'Ваше имя', phone: 'Телефон', address: 'Адрес доставки' };
+      // Главному админу обязательно только имя клиента.
+      const contactRequired = !adminPlacing;
+      const contactMark = contactRequired ? ' *' : ' <span style="font-size:11px; color:#888; font-weight:400;">(необяз.)</span>';
+      const validateCustomer = (n, p, a) => {
+        if (contactRequired && (!n || !p || !a)) return 'Заполните имя, телефон и адрес';
+        if (!n) return 'Введите имя клиента';
+        return '';
+      };
 
       // Блок автоподсказок — для агентов и админа (пустой div, наполняется JS-ом
       // в didOpen через setupAgentClientAutocomplete()).
@@ -1485,12 +1493,12 @@
                 <input type="text" id="swal-name" autocomplete="off" value="${customerInfo?.name || ''}" placeholder="${askClient ? 'Имя клиента' : 'Введите имя'}" style="width:100%; padding:12px; border:2px solid #4CAF50; border-radius:8px; font-size:16px; box-sizing:border-box;">
               </div>
               <div style="margin-bottom:12px; position:relative;">
-                <label style="display:block; margin-bottom:4px; font-weight:600; font-size:13px;">${customerFieldLabels.phone} *</label>
+                <label style="display:block; margin-bottom:4px; font-weight:600; font-size:13px;">${customerFieldLabels.phone}${contactMark}</label>
                 <input type="tel" id="swal-phone" autocomplete="off" value="${customerInfo?.phone || ''}" placeholder="+996 ..." style="width:100%; padding:12px; border:2px solid #4CAF50; border-radius:8px; font-size:16px; box-sizing:border-box;">
                 ${agentSuggestBoxHtml}
               </div>
               <div style="margin-bottom:12px; position:relative;">
-                <label style="display:block; margin-bottom:4px; font-weight:600; font-size:13px;">${customerFieldLabels.address} *</label>
+                <label style="display:block; margin-bottom:4px; font-weight:600; font-size:13px;">${customerFieldLabels.address}${contactMark}</label>
                 <input type="text" id="swal-address" autocomplete="off" value="${customerInfo?.address || ''}" placeholder="Город, улица, дом" style="width:100%; padding:12px; border:2px solid #4CAF50; border-radius:8px; font-size:16px; box-sizing:border-box;">
               </div>
               <hr style="border:none; border-top:1px solid #eee; margin:14px 0;">
@@ -1528,7 +1536,7 @@
             const n = document.getElementById('swal-name').value.trim();
             const p = document.getElementById('swal-phone').value.trim();
             const a = document.getElementById('swal-address').value.trim();
-            if (!n || !p || !a) { Swal.showValidationMessage('Заполните имя, телефон и адрес'); return false; }
+            { const err = validateCustomer(n, p, a); if (err) { Swal.showValidationMessage(err); return false; } }
             return {
               name: n, phone: p, address: a,
               driverName: document.getElementById('swal-driver-name').value.trim(),
@@ -1550,7 +1558,7 @@
               ${agentBannerHtml}
               <div style="background:#f0f7f0; padding:14px; border-radius:10px; margin-bottom:12px;">
                 <div style="font-weight:700; margin-bottom:6px;">${askClient ? '👤 Клиент: ' : '👤 '}${customerInfo.name}</div>
-                <div style="color:#555;">📞 ${customerInfo.phone}</div>
+                <div style="color:#555;">📞 ${customerInfo.phone || 'Не указан'}</div>
                 <div style="color:#555;">📍 ${customerInfo.address || 'Не указан'}</div>
                 ${driverInfo.driverName ? '<div style="color:#17a2b8; margin-top:6px;">🚗 ' + driverInfo.driverName + (driverInfo.driverPhone ? ' • ' + driverInfo.driverPhone : '') + '</div>' : ''}
               </div>
@@ -1582,12 +1590,12 @@
                   <input type="text" id="swal-name" autocomplete="off" value="${customerInfo.name}" style="width:100%; padding:12px; border:2px solid #4CAF50; border-radius:8px; font-size:16px; box-sizing:border-box;">
                 </div>
                 <div style="margin-bottom:12px; position:relative;">
-                  <label style="display:block; margin-bottom:4px; font-weight:600; font-size:13px;">${customerFieldLabels.phone} *</label>
+                  <label style="display:block; margin-bottom:4px; font-weight:600; font-size:13px;">${customerFieldLabels.phone}${contactMark}</label>
                   <input type="tel" id="swal-phone" autocomplete="off" value="${customerInfo.phone}" style="width:100%; padding:12px; border:2px solid #4CAF50; border-radius:8px; font-size:16px; box-sizing:border-box;">
                   ${agentSuggestBoxHtml}
                 </div>
                 <div style="margin-bottom:12px; position:relative;">
-                  <label style="display:block; margin-bottom:4px; font-weight:600; font-size:13px;">${customerFieldLabels.address} *</label>
+                  <label style="display:block; margin-bottom:4px; font-weight:600; font-size:13px;">${customerFieldLabels.address}${contactMark}</label>
                   <input type="text" id="swal-address" autocomplete="off" value="${customerInfo.address}" style="width:100%; padding:12px; border:2px solid #4CAF50; border-radius:8px; font-size:16px; box-sizing:border-box;">
                 </div>
                 <hr style="border:none; border-top:1px solid #eee; margin:14px 0;">
@@ -1620,7 +1628,7 @@
               const n = document.getElementById('swal-name').value.trim();
               const p = document.getElementById('swal-phone').value.trim();
               const a = document.getElementById('swal-address').value.trim();
-              if (!n || !p || !a) { Swal.showValidationMessage('Заполните имя, телефон и адрес'); return false; }
+              { const err = validateCustomer(n, p, a); if (err) { Swal.showValidationMessage(err); return false; } }
               return { name: n, phone: p, address: a, driverName: document.getElementById('swal-driver-name').value.trim(), driverPhone: document.getElementById('swal-driver-phone').value.trim() };
             }
           });
@@ -1635,7 +1643,8 @@
       }
 
       const name = customerInfo.name;
-      const phone = customerInfo.phone;
+      // Правила Firestore и orderNotify требуют непустой phone.
+      const phone = customerInfo.phone || '-';
       const address = customerInfo.address;
       let driverName = driverInfo.driverName;
       let driverPhone = driverInfo.driverPhone;
@@ -2335,6 +2344,7 @@
         }
 
         (async function _bgCustomerReg() {
+          if (!String(phone || '').replace(/\D/g, '')) return;
           try {
             const normalizedPhone = phone.replace(/[^\d+]/g, '');
             const nPhone = normalizedPhone.startsWith('0') ? '+996' + normalizedPhone.substring(1) : 
@@ -2469,7 +2479,7 @@
       window.fixImageOrientation = async function(file) { return file; };
     }
   </script>
-  <script src="js/orders.js?v=7"></script>
+  <script src="js/orders.js?v=8"></script>
 <script src="js/bottom-nav.js?v=32"></script>
 <script defer src="js/sw-register.js"></script>
 </body>

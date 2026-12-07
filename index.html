@@ -101,15 +101,17 @@
     // КРИТИЧНО: Принудительно разблокируем прокрутку при загрузке
     // Принудительная очистка кэшей при обновлении версии
     (function() {
-      var APP_VERSION = 'v4.59.16';
+      var APP_VERSION = 'v4.59.17';
       var lastVersion = localStorage.getItem('app_version');
       if (lastVersion !== APP_VERSION) {
         console.log('[Update] Обнаружена новая версия: ' + lastVersion + ' → ' + APP_VERSION);
         localStorage.setItem('app_version', APP_VERSION);
-        // Очищаем все SW кэши
+        // Очищаем SW кэши страниц. Firebase SDK и фото товаров не трогаем:
+        // их адреса не меняются, а перекачка тормозила первый запуск.
         if ('caches' in window) {
           caches.keys().then(function(names) {
             names.forEach(function(name) {
+              if (name === 'firebase-sdk-cache' || name === 'kerben-images-v1') return;
               caches.delete(name);
               console.log('[Update] Кэш удалён:', name);
             });
@@ -690,7 +692,9 @@ document.addEventListener('DOMContentLoaded', function() {
   <div id="agentTradeSection" style="display:none;margin:0 12px 16px;"></div>
 
   <!-- Сетка карточек товаров -->
-  <div id="productTable" class="product-grid"></div>
+  <div id="productTable" class="product-grid">
+    <div style="grid-column:1/-1; text-align:center; padding:40px 10px; color:#888; font-size:15px;">⏳ Загрузка товаров...</div>
+  </div>
   <script>
     // На главной не показываем пояснение про наценку, даже если его вставит старая копия скрипта.
     (function () {
@@ -972,12 +976,12 @@ document.addEventListener('DOMContentLoaded', function() {
   <script src="js/helpers.js?v=4"></script>
   <script src="js/product-loader.js?v=15"></script>
   <script src="js/stock-announce.js?v=1"></script>
-  <script src="js/product-renderer.js?v=19"></script>
+  <script src="js/product-renderer.js?v=20"></script>
   <script src="js/cart.js?v=10"></script>
   <script src="js/favorites.js?v=2"></script>
   <script src="js/quantity.js?v=6"></script>
 
-  <script src="js/app-init.js?v=6"></script>
+  <script src="js/app-init.js?v=8"></script>
   <script src="js/filters.js?v=2"></script>
   <script src="js/bottom-nav.js?v=42"></script>
   <script src="js/scroll-buttons.js"></script>
@@ -994,9 +998,9 @@ document.addEventListener('DOMContentLoaded', function() {
   <script defer src="js/gallery.js"></script>
   <script defer src="js/variants.js?v=3"></script>
   <script defer src="js/telegram-client.js?v=2"></script>
-  <script defer src="js/orders.js?v=7"></script>
+  <script defer src="js/orders.js?v=8"></script>
   <script defer src="js/persist-profile.js?v=1"></script>
-  <script defer src="js/customer-auth.js?v=10"></script>
+  <script defer src="js/customer-auth.js?v=11"></script>
   <script defer src="js/seller.js?v=7"></script>
   <script defer src="js/order-tracking.js?v=2"></script>
   <script defer src="js/partners.js?v=3"></script>

@@ -1018,7 +1018,7 @@ exports.orderNotify = functions
       const text =
         '🔔 НОВЫЙ ЗАКАЗ\n\n' +
         `👤 ${payload.name}\n` +
-        `📞 ${payload.phone}\n` +
+        `📞 ${payload.phone === '-' ? 'Не указан' : payload.phone}\n` +
         `📍 ${payload.address || '-'}\n\n` +
         '📦 Товары:\n' + itemsText + '\n\n' +
         `💰 Итого: ${(pricedPayload.total != null ? pricedPayload.total : payload.total).toLocaleString('ru-RU')} сом\n` +

@@ -86,17 +86,26 @@ self.addEventListener('notificationclick', (event) => {
 
 // ==================== КЭШИРОВАНИЕ ====================
 
-const CACHE_VERSION = 'kerben-v4.59.16-admin-order-wm-comment'; // Заказ от админа без комиссии, описание изменений склада
+const CACHE_VERSION = 'kerben-v4.59.17-fast-start'; // Быстрый старт витрины, таймаут сети в SW
 const CACHE_NAME = `kerben-cache-${CACHE_VERSION}`;
 const FIREBASE_CACHE = 'firebase-sdk-cache';
 const IMAGE_CACHE = 'kerben-images-v1'; // Отдельный кэш для изображений
 const IMAGE_CACHE_LIMIT = 200; // Максимум 200 изображений в кэше
+// Firebase SDK закреплён по версии в URL, фото не меняются по адресу —
+// при обновлении сайта их не перекачиваем.
+const PERSISTENT_CACHES = [FIREBASE_CACHE, IMAGE_CACHE];
+const NETWORK_TIMEOUT_HTML_MS = 6000;
+const NETWORK_TIMEOUT_ASSET_MS = 4000;
 
 // Firebase SDK для кэширования
 const FIREBASE_URLS = [
   'https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js',
+  'https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js',
   'https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js',
   'https://www.gstatic.com/firebasejs/9.22.2/firebase-storage-compat.js',
+  'https://www.gstatic.com/firebasejs/9.22.2/firebase-messaging-compat.js',
+  'https://www.gstatic.com/firebasejs/9.22.2/firebase-app-check-compat.js',
+  'https://www.gstatic.com/firebasejs/9.22.2/firebase-functions-compat.js',
   'https://cdn.jsdelivr.net/npm/sweetalert2@11'
 ];
 
@@ -220,7 +229,7 @@ self.addEventListener('activate', (event) => {
           cacheNames.map((cacheName) => {
             // HTML/JS кэш всегда сбрасываем при новой версии, иначе
             // телефонное приложение продолжает открывать старую прибыль.
-            if (cacheName !== IMAGE_CACHE) {
+            if (!PERSISTENT_CACHES.includes(cacheName)) {
               console.log('[SW] Удаление кэша:', cacheName);
               return caches.delete(cacheName);
             }
@@ -228,15 +237,15 @@ self.addEventListener('activate', (event) => {
         );
       }),
 
-      // 3) Navigation Preload — ускоряет отдачу HTML при переходах
-      //    (позволяет SW параллельно запустить fetch пока сам SW стартует).
+      // 3) Navigation Preload выключаем: fetch-обработчик сам запрашивает
+      //    HTML с cache: 'no-store', и неиспользованный preload только
+      //    дублировал загрузку каждой страницы.
       (async () => {
         try {
           if (self.registration.navigationPreload) {
-            await self.registration.navigationPreload.enable();
-            console.log('[SW] Navigation preload включён');
+            await self.registration.navigationPreload.disable();
           }
-        } catch (e) { console.log('[SW] Navigation preload недоступен:', e && e.message); }
+        } catch (e) {}
       })()
     ]).then(() => { console.log('[SW] Service Worker активирован'); })
   );
@@ -318,31 +327,48 @@ self.addEventListener('fetch', (event) => {
   // Убираем параметры версии (?v=XX) для единообразного кэширования
   const cleanUrl = event.request.url.replace(/\?.*$/, '');
   const cleanRequest = new Request(cleanUrl, { headers: event.request.headers });
-  
+  const isHtml = /\.html(\?|$)/.test(event.request.url);
+
+  // HTML всегда с сети без HTTP-кэша — иначе PWA на телефоне
+  // держит старый profile.html / agent-profit.html.
+  const networkFetch = fetch(event.request, isHtml ? { cache: 'no-store' } : undefined)
+    .then((response) => {
+      if (response && response.status === 200) {
+        const responseToCache = response.clone();
+        // Кэшируем по чистому URL (без ?v=)
+        caches.open(CACHE_NAME)
+          .then((cache) => cache.put(cleanRequest, responseToCache))
+          .catch(() => {});
+      }
+      return response;
+    });
+  // Свежая копия докачивается в кэш, даже если страница уже получила сохранённую.
+  event.waitUntil(networkFetch.catch(() => {}));
+
   event.respondWith(
-    // HTML всегда с сети без HTTP-кэша — иначе PWA на телефоне
-    // держит старый profile.html / agent-profit.html.
-    fetch(event.request, event.request.url.match(/\.html(\?|$)/) ? { cache: 'no-store' } : undefined)
-      .then((response) => {
-        if (response && response.status === 200) {
-          const responseToCache = response.clone();
-          // Кэшируем по чистому URL (без ?v=)
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(cleanRequest, responseToCache);
-          });
-        }
-        return response;
-      })
-      .catch(() => {
-        // Если сеть недоступна, ищем по чистому URL в кэше
-        return caches.match(cleanRequest)
-          .then((cachedResponse) => {
-            if (cachedResponse) {
-              return cachedResponse;
-            }
-            
+    caches.match(cleanRequest).catch(() => null).then((cachedResponse) => {
+      if (!cachedResponse) return networkFetch.catch(() => offlineResponse());
+      // На «плохом» мобильном интернете запрос не падает, а висит десятки
+      // секунд, и страница остаётся белой. Если сохранённая копия есть —
+      // отдаём её, когда сеть не успела ответить.
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (response) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(response);
+        };
+        const timer = setTimeout(() => finish(cachedResponse), isHtml ? NETWORK_TIMEOUT_HTML_MS : NETWORK_TIMEOUT_ASSET_MS);
+        networkFetch.then(finish, () => finish(cachedResponse));
+      });
+    })
+  );
+
+  function offlineResponse() {
             // Если в кэше нет, показываем offline страницу для HTML
-            if (event.request.headers.get('accept').includes('text/html')) {
+            const accept = event.request.headers.get('accept') || '';
+            if (accept.includes('text/html')) {
               return new Response(
                 `<!DOCTYPE html>
                 <html lang="ru">
@@ -389,9 +415,8 @@ self.addEventListener('fetch', (event) => {
                 { headers: { 'Content-Type': 'text/html' } }
               );
             }
-          });
-      })
-  );
+            return Response.error();
+  }
 });
 
 // Обработка сообщений от клиента
@@ -402,7 +427,7 @@ self.addEventListener('message', (event) => {
   // Принудительная очистка всех кэшей
   if (event.data === 'clearAllCaches' || (event.data && event.data.action === 'clearAllCaches')) {
     caches.keys().then(names => {
-      return Promise.all(names.map(name => caches.delete(name)));
+      return Promise.all(names.filter(name => !PERSISTENT_CACHES.includes(name)).map(name => caches.delete(name)));
     }).then(() => {
       console.log('[SW] Все кэши очищены');
     });

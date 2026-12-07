@@ -146,9 +146,14 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   //
   // ВАЖНО: если мы перезагружались по SW < 20 секунд назад — НЕ перезагружаемся
   // снова, чтобы не поймать бесконечный цикл (бывало на мобильном Chrome).
+  // На первом заходе страницей ещё никто не управлял: SW просто берёт её
+  // под контроль, старого кода на экране нет, и перезагрузка только
+  // мигает белым экраном посреди загрузки товаров.
+  const hadControllerOnLoad = !!navigator.serviceWorker.controller;
   let refreshing = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (refreshing) return;
+    if (!hadControllerOnLoad) return;
     if (hadRecentReload()) {
       console.warn('[SW] controllerchange, но только что уже была перезагрузка — пропускаем, чтобы не зациклиться');
       return;

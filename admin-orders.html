@@ -11,8 +11,8 @@
   <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-functions-compat.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-check-compat.js"></script>
   <script src="js/app-check.js?v=2"></script>
   <script src="js/auth.js?v=3"></script>
@@ -4287,28 +4287,28 @@ async function exportOrderToExcel(orderId, clientName, clientPhone) {
           ⚠️ Telegram временно может не работать — файлы всё равно сохранятся в браузере (папка «Загрузки»).
         </div>
         <label style="display:flex; align-items:center; gap:10px; padding:12px; margin-bottom:8px; background:#f8f9fa; border-radius:8px; cursor:pointer;">
-          <input type="checkbox" id="swal-file-excel" checked style="width:20px; height:20px; cursor:pointer;">
+          <input type="checkbox" id="swal-file-excel" style="width:20px; height:20px; cursor:pointer;">
           <div>
             <strong style="color:#217346;">📊 Excel файл</strong>
             <div style="font-size:12px; color:#888;">Таблица с заказом</div>
           </div>
         </label>
         <label style="display:flex; align-items:center; gap:10px; padding:12px; margin-bottom:8px; background:#f8f9fa; border-radius:8px; cursor:pointer;">
-          <input type="checkbox" id="swal-file-print" checked style="width:20px; height:20px; cursor:pointer;">
+          <input type="checkbox" id="swal-file-print" style="width:20px; height:20px; cursor:pointer;">
           <div>
             <strong style="color:#d32f2f;">🖨️ PDF для печати</strong>
             <div style="font-size:12px; color:#888;">Без фото товаров</div>
           </div>
         </label>
         <label style="display:flex; align-items:center; gap:10px; padding:12px; margin-bottom:8px; background:#f8f9fa; border-radius:8px; cursor:pointer;">
-          <input type="checkbox" id="swal-file-photo" checked style="width:20px; height:20px; cursor:pointer;">
+          <input type="checkbox" id="swal-file-photo" style="width:20px; height:20px; cursor:pointer;">
           <div>
             <strong style="color:#1565c0;">📷 PDF с фото</strong>
             <div style="font-size:12px; color:#888;">С фотографиями товаров</div>
           </div>
         </label>
         <label style="display:flex; align-items:center; gap:10px; padding:12px; margin-bottom:8px; background:#f8f9fa; border-radius:8px; cursor:pointer;">
-          <input type="checkbox" id="swal-file-compact" checked style="width:20px; height:20px; cursor:pointer;">
+          <input type="checkbox" id="swal-file-compact" style="width:20px; height:20px; cursor:pointer;">
           <div>
             <strong style="color:#7b1fa2;">🗂️ PDF компакт (мелкие фото)</strong>
             <div style="font-size:12px; color:#888;">Много товаров на одном листе для печати</div>
