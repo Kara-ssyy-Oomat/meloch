@@ -3298,6 +3298,8 @@ async function deleteSelectedOrderItems(orderId, returnToStock) {
   if (!ok) return;
 
   try {
+    await flushPendingOrderItemEdits();
+    await waitOrderItemSaves();
     const result = await _applyOrderItemRemoval(orderId, indices, returnToStock);
     if (result.emptied) {
       closeOrderItemsDetailModal();
@@ -3335,6 +3337,8 @@ async function openOrderItemsDetailModal(orderId, clientName, clientPhone, dateS
   contentDiv.innerHTML = '<div style="text-align:center; color:#999; padding:40px;">⏳ Загрузка товаров...</div>';
   
   try {
+    await flushPendingOrderItemEdits();
+    await waitOrderItemSaves();
     const orderDoc = await db.collection('orders').doc(orderId).get();
     
     if (!orderDoc.exists) {
@@ -3411,9 +3415,16 @@ function closeOrderItemsDetailModal() {
   // ВАЖНО: сначала «сливаем» все отложенные правки (qty/price). Иначе если
   // админ менял количества и сразу жмёт ✕, debounce-таймер ещё не успел
   // записать правки в Firestore, и часть изменений просто теряется.
-  try { flushPendingOrderItemEdits(); } catch (e) { console.warn('[orders] flush pending edits:', e && e.message); }
+  let flushing = Promise.resolve();
+  try { flushing = flushPendingOrderItemEdits(); } catch (e) { console.warn('[orders] flush pending edits:', e && e.message); }
   document.getElementById('orderItemsDetailModal').style.display = 'none';
   unlockPageScroll();
+  if (orderItemSaveChains.size) {
+    Swal.fire({ title: 'Сохраняем изменения...', allowOutsideClick: false, showConfirmButton: false, didOpen: () => Swal.showLoading() });
+    Promise.resolve(flushing).then(waitOrderItemSaves).finally(() => {
+      if (Swal.isVisible() && Swal.isLoading()) Swal.close();
+    });
+  }
 }
 
 // Моментально выполняет все висящие debounce-правки qty/price и ждёт их
@@ -3443,6 +3454,27 @@ async function flushPendingOrderItemEdits() {
 // потеряно (склад не корректировался, движения не писались).
 const updateQtyTimeouts = new Map();
 const updatePriceTimeouts = new Map();
+
+// Сохранения одной позиции идут строго по очереди и берут последнее
+// введённое значение. Параллельные транзакции при быстрых правках
+// (60→59→…→55) могли завершиться не по порядку, и в заказе оставалось
+// 57 или промежуточное 5 вместо 55.
+const pendingQtyValues = new Map();
+const pendingPriceValues = new Map();
+const orderItemSaveChains = new Map();
+
+function queueOrderItemSave(key, save) {
+  const prev = orderItemSaveChains.get(key) || Promise.resolve();
+  const next = prev.then(save, save);
+  const tail = next.catch(() => {});
+  orderItemSaveChains.set(key, tail);
+  tail.then(() => { if (orderItemSaveChains.get(key) === tail) orderItemSaveChains.delete(key); });
+  return next;
+}
+
+function waitOrderItemSaves() {
+  return Promise.all(Array.from(orderItemSaveChains.values()));
+}
 
 // Редактирование цены товара ТОЛЬКО в этом заказе (цены на сайте не меняются)
 async function updateOrderItemPrice(orderId, itemIndex, newPrice) {
@@ -3487,8 +3519,17 @@ async function updateOrderItemPrice(orderId, itemIndex, newPrice) {
   // ВАЖНО: вся правка items идёт через runTransaction. Без транзакции
   // параллельная правка двух позиций читает одну и ту же версию, пишет
   // обратно разные массивы — и правка одной из позиций теряется.
-  const runSave = async () => {
+  pendingPriceValues.set(priceTimeoutKey, price);
+
+  const runSave = () => {
     updatePriceTimeouts.delete(priceTimeoutKey);
+    return queueOrderItemSave(priceTimeoutKey, savePrice);
+  };
+
+  const savePrice = async () => {
+    if (!pendingPriceValues.has(priceTimeoutKey)) return;
+    const price = pendingPriceValues.get(priceTimeoutKey);
+    pendingPriceValues.delete(priceTimeoutKey);
     try {
       const orderRef = db.collection('orders').doc(orderId);
       let committed = null;
@@ -3575,11 +3616,13 @@ async function updateOrderItemQtyManagement(orderId, itemIndex, newQty) {
   // Ключ таймаута индивидуальный для каждой позиции — правки разных
   // товаров одного заказа больше не отменяют друг друга.
   const qtyTimeoutKey = `${orderId}_${itemIndex}`;
+
+  // Не коммитим qty <= 0 — см. комментарий выше. Только UI обновили;
+  // уже запланированное сохранение прошлого значения остаётся в силе.
+  if (qty <= 0) return;
+
   const existing = updateQtyTimeouts.get(qtyTimeoutKey);
   if (existing) clearTimeout(existing.timeoutId);
-
-  // Не коммитим qty <= 0 — см. комментарий выше. Только UI обновили.
-  if (qty <= 0) return;
 
   // Функция реального сохранения — вызывается ЛИБО по таймеру (500мс),
   // ЛИБО немедленно из flushPendingOrderItemEdits() при закрытии модалки.
@@ -3588,8 +3631,17 @@ async function updateOrderItemQtyManagement(orderId, itemIndex, newQty) {
   // сработать почти одновременно, прочитать одну и ту же версию заказа
   // и перезаписать друг друга — часть правок просто теряется (именно это
   // жаловал пользователь: «после закрытия изменяется только часть правок»).
-  const runSave = async () => {
+  pendingQtyValues.set(qtyTimeoutKey, qty);
+
+  const runSave = () => {
     updateQtyTimeouts.delete(qtyTimeoutKey);
+    return queueOrderItemSave(qtyTimeoutKey, saveQty);
+  };
+
+  const saveQty = async () => {
+    if (!pendingQtyValues.has(qtyTimeoutKey)) return;
+    const qty = pendingQtyValues.get(qtyTimeoutKey);
+    pendingQtyValues.delete(qtyTimeoutKey);
     try {
       const orderRef = db.collection('orders').doc(orderId);
       let committed = null;
@@ -3683,6 +3735,8 @@ async function deleteOrderItemFromModal(orderId, itemIndex, returnToStock) {
   if (!ok) return;
 
   try {
+    await flushPendingOrderItemEdits();
+    await waitOrderItemSaves();
     const result = await _applyOrderItemRemoval(orderId, [itemIndex], returnToStock);
     if (result.emptied) {
       closeOrderItemsDetailModal();
