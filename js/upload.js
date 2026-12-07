@@ -159,7 +159,8 @@ async function uploadToFirebaseStorage(file, folder = 'products') {
   
   // Загружаем на Firebase Storage
   const storageRef = storage.ref(fileName);
-  const snapshot = await storageRef.put(fixedFile);
+  const contentType = /^image\//.test(fixedFile.type || '') ? fixedFile.type : 'image/jpeg';
+  const snapshot = await storageRef.put(fixedFile, { contentType, cacheControl: 'public, max-age=31536000' });
   
   // Получаем постоянную ссылку
   const downloadURL = await snapshot.ref.getDownloadURL();

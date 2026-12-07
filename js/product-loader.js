@@ -1163,6 +1163,10 @@ async function uploadToImgBB(file) {
       throw new Error('Ошибка загрузки на ImgBB: ' + imgErrMsg);
     }
   } catch (err) {
+    if (typeof uploadToFirebaseStorage === 'function') {
+      console.warn('⚠️ ImgBB не принял фото, загружаем в Firebase Storage:', err && err.message);
+      return await uploadToFirebaseStorage(file, 'products');
+    }
     console.error('❌ Ошибка при загрузке:', err);
     throw err;
   }

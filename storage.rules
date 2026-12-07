@@ -22,6 +22,10 @@ service firebase.storage {
           && request.resource.contentType.matches('image/.*');
     }
 
+    function canUpload() {
+      return request.auth != null && isImage() && reasonableSize();
+    }
+
     function reasonableSize() {
       // Максимум 5 МБ за раз. Превью (~200 КБ) и фото товара
       // после сжатия в upload.js (~300-800 КБ) укладываются спокойно.
@@ -35,25 +39,36 @@ service firebase.storage {
     // Запись — только картинки до 5 МБ.
     match /products/{file=**} {
       allow read: if true;
-      allow write: if isImage() && reasonableSize();
+      allow write: if canUpload();
+    }
+
+    // Фото вариантов и дополнительные фото товара (variants.js, gallery.js).
+    match /variants/{file=**} {
+      allow read: if true;
+      allow write: if canUpload();
+    }
+
+    match /extra_photos/{file=**} {
+      allow read: if true;
+      allow write: if canUpload();
     }
 
     // ----------------- АВАТАРЫ / ЛОГОТИПЫ -----------------
     match /avatars/{file=**} {
       allow read: if true;
-      allow write: if isImage() && reasonableSize();
+      allow write: if canUpload();
     }
 
     match /sellers/{file=**} {
       allow read: if true;
-      allow write: if isImage() && reasonableSize();
+      allow write: if canUpload();
     }
 
     // ----------------- ЧАТ-ВЛОЖЕНИЯ -----------------
     // Если в чате будут картинки — лежат тут.
     match /chat/{file=**} {
       allow read: if true;
-      allow write: if isImage() && reasonableSize();
+      allow write: if canUpload();
     }
 
     // ----------------- ОБЩАЯ ПАПКА -----------------
