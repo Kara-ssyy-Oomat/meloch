@@ -3420,9 +3420,18 @@ function closeOrderItemsDetailModal() {
   document.getElementById('orderItemsDetailModal').style.display = 'none';
   unlockPageScroll();
   if (orderItemSaveChains.size) {
-    Swal.fire({ title: 'Сохраняем изменения...', allowOutsideClick: false, showConfirmButton: false, didOpen: () => Swal.showLoading() });
-    Promise.resolve(flushing).then(waitOrderItemSaves).finally(() => {
-      if (Swal.isVisible() && Swal.isLoading()) Swal.close();
+    const savingTitle = 'Сохраняем изменения...';
+    Swal.fire({ title: savingTitle, allowOutsideClick: false, showConfirmButton: false, didOpen: () => Swal.showLoading() });
+    const saved = Promise.resolve(flushing).then(waitOrderItemSaves).then(() => true);
+    const timedOut = new Promise(resolve => setTimeout(() => resolve(false), 20000));
+    Promise.race([saved, timedOut]).then((done) => {
+      const titleEl = Swal.isVisible() && Swal.getTitle();
+      if (!titleEl || titleEl.textContent !== savingTitle) return;
+      if (done) {
+        Swal.close();
+      } else {
+        Swal.fire('Медленный интернет', 'Изменения ещё сохраняются. Не закрывайте страницу, пока не появится интернет.', 'warning');
+      }
     });
   }
 }
@@ -3475,6 +3484,13 @@ function queueOrderItemSave(key, save) {
 function waitOrderItemSaves() {
   return Promise.all(Array.from(orderItemSaveChains.values()));
 }
+
+window.addEventListener('beforeunload', (e) => {
+  if (!orderItemSaveChains.size && !updateQtyTimeouts.size && !updatePriceTimeouts.size) return;
+  try { flushPendingOrderItemEdits(); } catch (err) {}
+  e.preventDefault();
+  e.returnValue = '';
+});
 
 // Редактирование цены товара ТОЛЬКО в этом заказе (цены на сайте не меняются)
 async function updateOrderItemPrice(orderId, itemIndex, newPrice) {
@@ -3718,6 +3734,8 @@ async function updateOrderItemQtyManagement(orderId, itemIndex, newQty) {
       renderOrdersManagementFromCache();
     } catch (error) {
       console.error('Ошибка обновления количества:', error);
+      Swal.fire('Количество не сохранено',
+        'Не удалось сохранить ' + qty + ' шт. Проверьте интернет, откройте заказ и измените количество ещё раз.', 'error');
     }
   };
 
