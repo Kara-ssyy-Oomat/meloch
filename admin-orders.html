@@ -436,11 +436,50 @@ function closeOrdersManagementWindow() {
 }
 
 // ============ ОТКРЫТЬ ЧАТ С КЛИЕНТОМ ============
-function openChatWithClient(name, phone) {
+function openSiteChatWithClient(name, phone) {
   const params = new URLSearchParams();
   if (name) params.set('clientName', name);
   if (phone) params.set('clientPhone', phone);
   window.location.href = 'admin-chat.html?' + params.toString();
+}
+
+// Номер для WhatsApp: только цифры с кодом страны (Кыргызстан — 996).
+function whatsappPhoneDigits(phone) {
+  let d = String(phone || '').replace(/\D/g, '');
+  if (!d) return '';
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.startsWith('0')) d = '996' + d.slice(1);
+  else if (d.length === 9) d = '996' + d;
+  return d.length >= 11 ? d : '';
+}
+
+// Открываем переписку с клиентом в WhatsApp. На Android сразу просим
+// WhatsApp Business, а если его нет — обычный WhatsApp через wa.me.
+// На iPhone/iPad выбрать приложение из браузера нельзя: wa.me откроет то,
+// что система привязала к этим ссылкам.
+function openChatWithClient(name, phone) {
+  const digits = whatsappPhoneDigits(phone);
+  if (!digits) {
+    Swal.fire({
+      icon: 'info',
+      title: 'Нет номера клиента',
+      text: 'В заказе не указан телефон, WhatsApp открыть нельзя. Открыть чат на сайте?',
+      showCancelButton: true,
+      confirmButtonText: 'Чат на сайте',
+      cancelButtonText: 'Закрыть'
+    }).then(res => { if (res.isConfirmed) openSiteChatWithClient(name, phone); });
+    return;
+  }
+  const waUrl = 'https://wa.me/' + digits;
+  if (/Android/i.test(navigator.userAgent)) {
+    window.location.href = 'intent://send/?phone=' + digits +
+      '#Intent;scheme=whatsapp;package=com.whatsapp.w4b;S.browser_fallback_url=' +
+      encodeURIComponent(waUrl) + ';end';
+    return;
+  }
+  const win = window.open(waUrl, '_blank');
+  if (win) win.opener = null;
+  else window.location.href = waUrl;
 }
 
 // ============ УПРАВЛЕНИЕ ЗАКАЗАМИ ============
