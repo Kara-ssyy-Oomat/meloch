@@ -741,6 +741,129 @@ document.addEventListener('DOMContentLoaded', function() {
   }
 });
 
+// ============ МЕСТО НОВОГО ТОВАРА НА ВИТРИНЕ ============
+// Витрина сортирует все товары по order и потом фильтрует по категории.
+// Поэтому новый товар ставим дробным order между соседями: остальные
+// товары переписывать не нужно.
+function _shopOrderOf(p) {
+  return (p && typeof p.order === 'number' && isFinite(p.order)) ? p.order : null;
+}
+
+function _categoryProductsInShopOrder(category) {
+  const cat = String(category || 'все').toLowerCase();
+  return products
+    .filter(p => String(p.category || 'все').toLowerCase() === cat && _shopOrderOf(p) !== null)
+    .sort((a, b) => _shopOrderOf(a) - _shopOrderOf(b));
+}
+
+function _placeEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function askNewProductPlacement(category) {
+  const list = _categoryProductsInShopOrder(category);
+  if (list.length === 0) return { mode: 'end' };
+
+  const items = list.map((p, idx) =>
+    `<div class="place-item" data-idx="${idx}" data-title="${_placeEsc((p.title || '').toLowerCase())}">`
+    + `<span class="place-num">${idx + 1}.</span> ${_placeEsc(p.title || 'Без названия')}</div>`
+  ).join('');
+
+  const res = await Swal.fire({
+    title: '📍 Куда поставить товар?',
+    html: `
+      <div style="text-align:left; font-size:13px; color:#555; margin-bottom:8px;">
+        Категория: <b>${_placeEsc(category || 'все')}</b> (${list.length} товаров)
+      </div>
+      <div style="display:flex; gap:8px; margin-bottom:8px;">
+        <button type="button" class="place-quick" data-mode="start">⬆️ В начало</button>
+        <button type="button" class="place-quick place-selected" data-mode="end">⬇️ В конец</button>
+      </div>
+      <input id="placeSearch" type="text" placeholder="🔍 Поиск товара..." autocomplete="off" style="width:100%; padding:8px 10px; border:1px solid #ddd; border-radius:8px; font-size:14px; margin-bottom:8px; box-sizing:border-box;">
+      <div style="text-align:left; font-size:12px; color:#888; margin-bottom:4px;">Или нажмите товар — новый встанет ПОСЛЕ него:</div>
+      <div id="placeList" style="max-height:260px; overflow-y:auto; border:1px solid #eee; border-radius:8px;">${items}</div>
+      <style>
+        .place-quick{flex:1;padding:10px;border:2px solid #4CAF50;background:#fff;color:#2e7d32;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer}
+        .place-quick.place-selected{background:#4CAF50;color:#fff}
+        .place-item{padding:8px 10px;cursor:pointer;border-bottom:1px solid #f0f0f0;font-size:13px;text-align:left}
+        .place-item:last-child{border-bottom:none}
+        .place-item.place-selected{background:#4CAF50;color:#fff}
+        .place-item.place-hidden{display:none}
+        .place-num{color:#999;font-size:11px;min-width:28px;display:inline-block}
+        .place-item.place-selected .place-num{color:#fff}
+      </style>
+    `,
+    showCancelButton: true,
+    confirmButtonText: '✅ Добавить сюда',
+    cancelButtonText: 'Отмена',
+    confirmButtonColor: '#28a745',
+    didOpen: () => {
+      const popup = Swal.getPopup();
+      let choice = { mode: 'end' };
+      const clearSelection = () => popup.querySelectorAll('.place-selected').forEach(el => el.classList.remove('place-selected'));
+      popup.querySelectorAll('.place-quick').forEach(btn => {
+        btn.addEventListener('click', () => {
+          clearSelection();
+          btn.classList.add('place-selected');
+          choice = { mode: btn.dataset.mode, category };
+        });
+      });
+      popup.querySelector('#placeList').addEventListener('click', (e) => {
+        const item = e.target.closest('.place-item');
+        if (!item) return;
+        clearSelection();
+        item.classList.add('place-selected');
+        choice = { mode: 'after', product: list[Number(item.dataset.idx)] };
+      });
+      popup.querySelector('#placeSearch').addEventListener('input', (e) => {
+        const q = e.target.value.toLowerCase().trim().replace(/ё/g, 'е');
+        popup.querySelectorAll('.place-item').forEach(el => {
+          el.classList.toggle('place-hidden', !!q && !el.dataset.title.replace(/ё/g, 'е').includes(q));
+        });
+      });
+      popup.__getPlacement = () => choice;
+    },
+    preConfirm: () => Swal.getPopup().__getPlacement()
+  });
+  return res.isConfirmed ? res.value : null;
+}
+
+// Свежий order товара с сервера: кэш на этой странице может быть старым.
+async function _freshShopOrder(product) {
+  try {
+    const snap = await db.collection('products').doc(product.id).get();
+    const fresh = snap.exists ? _shopOrderOf(snap.data()) : null;
+    if (fresh !== null) return fresh;
+  } catch (e) {}
+  return _shopOrderOf(product);
+}
+
+async function resolveNewProductOrder(placement, maxOrder) {
+  const fallback = maxOrder + 1;
+  if (!placement || placement.mode === 'end') return fallback;
+  try {
+    if (placement.mode === 'after' && placement.product) {
+      const base = await _freshShopOrder(placement.product);
+      if (base === null) return fallback;
+      const snap = await db.collection('products').where('order', '>', base).orderBy('order').limit(1).get();
+      if (snap.empty) return base + 1;
+      return (base + snap.docs[0].data().order) / 2;
+    }
+    if (placement.mode === 'start') {
+      const first = _categoryProductsInShopOrder(placement.category)[0];
+      if (!first) return fallback;
+      const firstOrder = await _freshShopOrder(first);
+      if (firstOrder === null) return fallback;
+      const snap = await db.collection('products').where('order', '<', firstOrder).orderBy('order', 'desc').limit(1).get();
+      if (snap.empty) return firstOrder - 1;
+      return (snap.docs[0].data().order + firstOrder) / 2;
+    }
+  } catch (e) {
+    console.warn('[AddProduct] не удалось вычислить место, ставлю в конец:', e && e.message);
+  }
+  return fallback;
+}
+
 // ============ ДОБАВЛЕНИЕ ТОВАРА ============
 document.getElementById('addProductBtn').addEventListener('click', async function() {
   try {
@@ -806,6 +929,9 @@ document.getElementById('addProductBtn').addEventListener('click', async functio
       if (!result.isConfirmed) return;
     }
 
+    const placement = await askNewProductPlacement(category || 'все');
+    if (!placement) return;
+
     const addBtn = document.getElementById('addProductBtn');
     addBtn.disabled = true;
     addBtn.textContent = 'Проверка изображения...';
@@ -824,6 +950,7 @@ document.getElementById('addProductBtn').addEventListener('click', async functio
     products.forEach(p => {
       if (typeof p.order === 'number' && p.order > maxOrder) maxOrder = p.order;
     });
+    const newOrder = await resolveNewProductOrder(placement, maxOrder);
 
     const description = document.getElementById('newDescription').value.trim();
     const isPack = document.getElementById('newIsPack').checked;
@@ -861,7 +988,7 @@ document.getElementById('addProductBtn').addEventListener('click', async functio
       ...(stock > 0 ? { costLayers: [{ qty: stock, cost: Math.round(costPrice * 100) / 100 }] } : {}),
       image: imageUrl,
       extraImages: extraImages.length > 0 ? extraImages : [],
-      order: maxOrder + 1,
+      order: newOrder,
       createdAt: Date.now(),
       isPack: isPack,
       packQty: isPack ? packQty : null,
