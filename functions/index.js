@@ -6,6 +6,7 @@
 //   • deductStockOnOrderCreate — в codebase functions-stock
 //   • enforceOrderSalePrice — цена заказа агента считается на сервере
 //   • telegramProxy              — прокси к Telegram API (Secret Manager).
+//   • suggestProductTitle        — ИИ-название товара по фото (только админ).
 // ===================================================================
 
 const functions = require('firebase-functions');
@@ -1048,6 +1049,118 @@ exports.orderNotify = functions
       firestore: { ok: firestoreOk, error: firestoreError },
       telegram: telegramResults
     });
+  });
+
+// ============================================================
+// suggestProductTitle — ИИ (Gemini через Vertex AI) придумывает
+// короткое название товара по фото. Только для админа
+// (Firebase Auth admin@kerben.local). Ключ API не нужен:
+// функция ходит в Vertex AI от сервисного аккаунта проекта.
+// ============================================================
+const TITLE_MODEL = 'gemini-3.5-flash';
+const TITLE_PROMPT =
+  'Это фото товара оптового магазина хозтоваров и бытовой химии в Кыргызстане. ' +
+  'Придумай короткое правильное название товара на русском языке: 2–5 слов, ' +
+  'с большой буквы, без кавычек, цены и количества штук. Если на упаковке ' +
+  'чётко видна марка — добавь её латиницей как на упаковке. ' +
+  'Ответь только названием, без пояснений.';
+const TITLE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const TITLE_MAX_BASE64 = 4 * 1024 * 1024;
+
+function cleanSuggestedTitle(text) {
+  let t = String(text || '').split('\n').map(s => s.trim()).find(Boolean) || '';
+  t = t.replace(/^(название|title)\s*[:：-]\s*/i, '');
+  t = t.replace(/^[\s'"`«»„“”*]+|[\s'"`«»„“”*.]+$/g, '').replace(/\s+/g, ' ').trim();
+  if (t) t = t.charAt(0).toUpperCase() + t.slice(1);
+  return t.slice(0, 80);
+}
+
+exports.suggestProductTitle = functions
+  .runWith({ memory: '256MB', timeoutSeconds: 60 })
+  .https.onRequest(async (req, res) => {
+    res.set('Access-Control-Allow-Origin', pickCorsOrigin(req));
+    res.set('Vary', 'Origin');
+    res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.set('Access-Control-Max-Age', '3600');
+
+    if (req.method === 'OPTIONS') { res.status(204).send(''); return; }
+    if (req.method !== 'POST') {
+      res.status(405).json({ ok: false, error: 'method_not_allowed' });
+      return;
+    }
+
+    const authHeader = String(req.get('Authorization') || '');
+    const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+    if (!idToken) {
+      res.status(401).json({ ok: false, error: 'auth_required' });
+      return;
+    }
+    try {
+      const decoded = await admin.auth().verifyIdToken(idToken);
+      if (String(decoded.email || '').toLowerCase() !== 'admin@kerben.local') {
+        res.status(403).json({ ok: false, error: 'forbidden' });
+        return;
+      }
+    } catch (e) {
+      res.status(401).json({ ok: false, error: 'invalid_token' });
+      return;
+    }
+
+    const body = req.body || {};
+    const mimeType = String(body.mimeType || '').toLowerCase();
+    const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64 : '';
+    if (!TITLE_MIME_TYPES.includes(mimeType) || !imageBase64
+        || imageBase64.length > TITLE_MAX_BASE64 || !/^[A-Za-z0-9+/=]+$/.test(imageBase64)) {
+      res.status(400).json({ ok: false, error: 'invalid_image' });
+      return;
+    }
+
+    try {
+      const { access_token: accessToken } = await admin.credential.applicationDefault().getAccessToken();
+      const projectId = process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT || 'svoysayet';
+      const url = `https://aiplatform.googleapis.com/v1/projects/${projectId}/locations/global/publishers/google/models/${TITLE_MODEL}:generateContent`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 40000);
+      let aiRes;
+      try {
+        aiRes = await fetch(url, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{
+              role: 'user',
+              parts: [{ inlineData: { mimeType, data: imageBase64 } }, { text: TITLE_PROMPT }]
+            }],
+            generationConfig: {
+              temperature: 0.3,
+              maxOutputTokens: 512,
+              thinkingConfig: { thinkingLevel: 'minimal' }
+            }
+          })
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      const data = await aiRes.json().catch(() => ({}));
+      if (!aiRes.ok) {
+        console.error('[suggestProductTitle] Vertex AI:', aiRes.status, data.error && data.error.message);
+        res.status(502).json({ ok: false, error: 'ai_failed' });
+        return;
+      }
+      const parts = (data.candidates && data.candidates[0] && data.candidates[0].content
+        && data.candidates[0].content.parts) || [];
+      const title = cleanSuggestedTitle(parts.filter(p => !p.thought).map(p => p.text || '').join(''));
+      if (!title) {
+        res.status(502).json({ ok: false, error: 'empty_title' });
+        return;
+      }
+      res.status(200).json({ ok: true, title });
+    } catch (e) {
+      console.error('[suggestProductTitle] error:', e && e.message);
+      res.status(500).json({ ok: false, error: 'internal' });
+    }
   });
 
 // ============================================================
